@@ -9,7 +9,7 @@ from typing import Any
 
 from kgrag.answer_cache import AnswerCache
 from kgrag.providers import DEFAULT_CHAT_MODEL, DEFAULT_EMBED_MODEL, DEFAULT_OLLAMA_URL, ChatModel, Embedder, OllamaChat, OllamaEmbedder
-from kgrag.retrieval import build_index, load_index, retrieve
+from kgrag.retrieval import Index, build_index, load_index, retrieve
 from kgrag.verbalize import VerbalizationCache, build_walk_verbalization_map
 from kgrag.walks import load_walks
 
@@ -49,9 +49,11 @@ def answer_question(
     top_k_nodes: int = 3,
     top_k_walks_per_node: int = 3,
     max_context_tokens: int = 4096,
+    min_node_score: float = 0.0,
     abstain_text: str = DEFAULT_ABSTAIN_TEXT,
     cache: AnswerCache | None = None,
     re_cache: bool = False,
+    index: Index | None = None,
 ) -> dict[str, Any]:
     """Answer a single question using Walk&Retrieve."""
     if cache is not None and not re_cache:
@@ -59,7 +61,8 @@ def answer_question(
         if cached is not None:
             return cached
 
-    index = load_index(index_dir)
+    if index is None:
+        index = load_index(index_dir)
     result = retrieve(
         question,
         index,
@@ -67,6 +70,7 @@ def answer_question(
         top_k_nodes=top_k_nodes,
         top_k_walks_per_node=top_k_walks_per_node,
         max_context_tokens=max_context_tokens,
+        min_node_score=min_node_score,
     )
 
     if not result["walks"]:

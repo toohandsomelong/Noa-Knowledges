@@ -174,6 +174,7 @@ def retrieve(
     top_k_nodes: int = 3,
     top_k_walks_per_node: int = 3,
     max_context_tokens: int = 4096,
+    min_node_score: float = 0.0,
 ) -> dict[str, Any]:
     """Retrieve top nodes and their walks, assemble context."""
     query_vector = l2_normalize(
@@ -194,6 +195,8 @@ def retrieve(
         }
         for idx, pos in enumerate(node_positions)
     ]
+    if min_node_score > 0.0:
+        nodes = [node for node in nodes if node["score"] >= min_node_score]
 
     selected_node_ids = {node["node_id"] for node in nodes}
     selected_walks: list[dict[str, Any]] = []

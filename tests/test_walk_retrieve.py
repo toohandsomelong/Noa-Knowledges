@@ -75,6 +75,24 @@ def test_abstain_when_no_walks(index_dir):
     assert result["answer"]  # non-empty
 
 
+def test_min_node_score_abstains(index_dir):
+    embedder = FakeEmbedder(dim=8)
+    chat = FakeChat("should not be called")
+    result = answer_question(
+        "Khi nào sinh viên được rút học phần?",
+        index_dir,
+        embedder,
+        chat,
+        top_k_nodes=1,
+        top_k_walks_per_node=1,
+        min_node_score=2.0,
+    )
+    assert result["abstained"] is True
+    assert result["walk_ids"] == []
+    assert result["answer"] == "Tôi không biết câu trả lời"
+    assert chat.calls == []
+
+
 def test_abstain_text_detection(index_dir):
     embedder = FakeEmbedder(dim=8)
     abstain = "Tôi không biết câu trả lờ_i"

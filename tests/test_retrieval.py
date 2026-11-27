@@ -125,6 +125,24 @@ def test_retrieve_dedupes_identical_walk_texts(tmp_path):
     assert len(texts) == len(set(texts))
 
 
+def test_retrieve_min_node_score_filters(tmp_path):
+    index, _, _ = _make_index(tmp_path)
+    embedder = FakeEmbedder(dim=8)
+
+    result = retrieve(
+        "rút học phần",
+        index,
+        embedder,
+        top_k_nodes=2,
+        top_k_walks_per_node=2,
+        max_context_tokens=1000,
+        min_node_score=2.0,
+    )
+    assert result["nodes"] == []
+    assert result["walks"] == []
+    assert result["context"] == ""
+
+
 def test_retrieve_returns_empty_when_no_index(tmp_path):
     embedder = FakeEmbedder(dim=8)
     index = build_index(
