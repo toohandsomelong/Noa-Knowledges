@@ -30,92 +30,238 @@
     <path d="M9 18l6-6-6-6"/>
   </symbol>
 </svg>
-<div class="app">
-  <aside class="sidebar">
-    <div class="brand">Noa-Knowledges</div>
-    <nav class="nav">
-      <a href="#chat" id="nav-chat" class="nav-item active" aria-label="Chat">
-        <svg class="icon" aria-hidden="true"><use href="#icon-chat"></use></svg>
-        <span class="nav-label">Chat</span>
+<div class="hud-frame">
+  <aside class="rail">
+    <div class="brand">
+      <div class="brand-mark">NOA</div>
+      <div class="brand-copy">
+        <div class="brand-name">NOA-KGS</div>
+        <div class="brand-code">// SYS.01</div>
+      </div>
+    </div>
+    <nav class="rail-nav">
+      <a href="#chat" id="nav-chat" class="rail-item active" aria-label="Chat">
+        <span class="rail-icon">
+          <svg class="icon" aria-hidden="true"><use href="#icon-chat"></use></svg>
+        </span>
+        <span class="rail-copy">
+          <span class="rail-code">01</span>
+          <span class="rail-label">Chat</span>
+        </span>
       </a>
-      <a href="#settings" id="nav-settings" class="nav-item" aria-label="Settings">
-        <svg class="icon" aria-hidden="true"><use href="#icon-settings"></use></svg>
-        <span class="nav-label">Settings</span>
+      <a href="#settings" id="nav-settings" class="rail-item" aria-label="Settings">
+        <span class="rail-icon">
+          <svg class="icon" aria-hidden="true"><use href="#icon-settings"></use></svg>
+        </span>
+        <span class="rail-copy">
+          <span class="rail-code">02</span>
+          <span class="rail-label">Settings</span>
+        </span>
       </a>
     </nav>
-    <div class="sidebar-footer">
+    <div class="rail-footer">
       <span id="status" class="status" title="Disconnected"></span>
+      <span id="status-text" class="rail-status-text">LINK / OFFLINE</span>
     </div>
   </aside>
-  <main class="main">
+  <main class="module">
     <section id="chat-view" class="view active">
+      <header class="module-header">
+        <div class="header-top">
+          <div class="breadcrumb">// NOA-KGS / <span class="crumb-current">CHAT</span></div>
+          <div class="header-code">MOD.01</div>
+        </div>
+        <div class="header-main">
+          <div class="header-copy">
+            <h1 class="module-title">Chat</h1>
+            <div class="module-subtitle">Knowledge retrieval terminal</div>
+          </div>
+          <div class="chip counter-chip"><span id="header-counter">00</span> MSG</div>
+        </div>
+        <div class="header-rule">
+          <span class="rule-lead"></span>
+          <span class="rule-line"></span>
+          <span class="rule-ladder"></span>
+        </div>
+      </header>
       <div id="messages" class="messages"></div>
       <form id="composer" class="composer">
-        <textarea id="input" class="input" placeholder="Nhập câu hỏi..." rows="1"></textarea>
+        <div class="composer-field">
+          <span class="composer-prompt">QUERY</span>
+          <textarea id="input" class="input" placeholder="Nhập câu hỏi..." rows="1"></textarea>
+        </div>
         <button type="submit" class="send" aria-label="Send" title="Send">
           <svg class="icon" aria-hidden="true"><use href="#icon-send"></use></svg>
         </button>
       </form>
-      <div class="hint">Enter to send · Shift+Enter for a new line</div>
+      <div class="hint"><span class="key">ENTER</span> send <span class="hint-dot">/</span> <span class="key">SHIFT+ENTER</span> new line</div>
     </section>
     <section id="settings-view" class="view">
-      <div class="settings-card">
-        <h2>Settings</h2>
-        <div class="settings-group">
-          <h3>Appearance</h3>
-          <label class="setting-row">
-            <span>Dark mode</span>
-            <input type="checkbox" id="theme-toggle">
+      <header class="module-header">
+        <div class="header-top">
+          <div class="breadcrumb">// NOA-KGS / <span class="crumb-current">SETTINGS</span></div>
+          <div class="header-code">MOD.02</div>
+        </div>
+        <div class="header-main">
+          <div class="header-copy">
+            <h1 class="module-title">Settings</h1>
+            <div class="module-subtitle">Terminal configuration</div>
+          </div>
+          <div class="chip counter-chip">CFG</div>
+        </div>
+        <div class="header-rule">
+          <span class="rule-lead"></span>
+          <span class="rule-line"></span>
+          <span class="rule-ladder"></span>
+        </div>
+      </header>
+      <div class="settings-scroll">
+        <div class="settings-section">
+          <div class="section-head">
+            <span class="section-code">01</span>
+            <h2 class="section-title">Appearance</h2>
+            <span class="section-line"></span>
+          </div>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Theme</span>
+              <span class="row-desc">Light academy palette / dark HUD</span>
+            </span>
+            <span class="row-control">
+              <span class="switch">
+                <input type="checkbox" id="theme-toggle">
+                <span class="switch-track"><span class="switch-knob"></span></span>
+              </span>
+            </span>
           </label>
-          <label class="setting-row">
-            <span>Answer text size</span>
-            <select id="font-size-select">
-              <option value="small">Small</option>
-              <option value="medium" selected>Medium</option>
-              <option value="large">Large</option>
-            </select>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Answer text size</span>
+              <span class="row-desc">Chat response typography</span>
+            </span>
+            <span class="row-control">
+              <select id="font-size-select" class="select">
+                <option value="small">Small</option>
+                <option value="medium" selected>Medium</option>
+                <option value="large">Large</option>
+              </select>
+            </span>
           </label>
-          <label class="setting-row">
-            <span>Auto-scroll</span>
-            <input type="checkbox" id="auto-scroll-toggle" checked>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Auto-scroll</span>
+              <span class="row-desc">Follow new messages</span>
+            </span>
+            <span class="row-control">
+              <span class="switch">
+                <input type="checkbox" id="auto-scroll-toggle" checked>
+                <span class="switch-track"><span class="switch-knob"></span></span>
+              </span>
+            </span>
           </label>
-          <label class="setting-row">
-            <span>Show sources</span>
-            <input type="checkbox" id="show-sources-toggle" checked>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Show sources</span>
+              <span class="row-desc">Nodes and walks under answers</span>
+            </span>
+            <span class="row-control">
+              <span class="switch">
+                <input type="checkbox" id="show-sources-toggle" checked>
+                <span class="switch-track"><span class="switch-knob"></span></span>
+              </span>
+            </span>
           </label>
         </div>
-        <div class="settings-group">
-          <h3>Retrieval</h3>
-          <label class="setting-row">
-            <span>Source nodes (<span id="top-k-nodes-value">3</span>)</span>
-            <input type="range" id="top-k-nodes" min="1" max="5" value="3">
+        <div class="settings-section">
+          <div class="section-head">
+            <span class="section-code">02</span>
+            <h2 class="section-title">Retrieval</h2>
+            <span class="section-line"></span>
+          </div>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Source nodes</span>
+              <span class="row-desc">Top knowledge nodes</span>
+            </span>
+            <span class="row-control">
+              <span class="range-wrap">
+                <input type="range" id="top-k-nodes" min="1" max="5" value="3">
+                <span class="range-ticks"></span>
+              </span>
+              <span class="value-chip" id="top-k-nodes-value">3</span>
+            </span>
           </label>
-          <label class="setting-row">
-            <span>Walks per node (<span id="top-k-walks-value">3</span>)</span>
-            <input type="range" id="top-k-walks" min="1" max="5" value="3">
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Walks per node</span>
+              <span class="row-desc">Context walks under each node</span>
+            </span>
+            <span class="row-control">
+              <span class="range-wrap">
+                <input type="range" id="top-k-walks" min="1" max="5" value="3">
+                <span class="range-ticks"></span>
+              </span>
+              <span class="value-chip" id="top-k-walks-value">3</span>
+            </span>
           </label>
-          <label class="setting-row">
-            <span>Max context tokens (<span id="max-context-value">4096</span>)</span>
-            <input type="range" id="max-context" min="256" max="4096" step="256" value="4096">
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Max context tokens</span>
+              <span class="row-desc">Answer context budget</span>
+            </span>
+            <span class="row-control">
+              <span class="range-wrap">
+                <input type="range" id="max-context" min="256" max="4096" step="256" value="4096">
+                <span class="range-ticks"></span>
+              </span>
+              <span class="value-chip" id="max-context-value">4096</span>
+            </span>
           </label>
-          <label class="setting-row">
-            <span>Minimum relevance (<span id="min-score-value">Off</span>)</span>
-            <input type="range" id="min-score" min="0" max="1" step="0.01" value="0">
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Minimum relevance</span>
+              <span class="row-desc">Drop low-score nodes; Off = disabled</span>
+            </span>
+            <span class="row-control">
+              <span class="range-wrap">
+                <input type="range" id="min-score" min="0" max="1" step="0.01" value="0">
+                <span class="range-ticks"></span>
+              </span>
+              <span class="value-chip" id="min-score-value">Off</span>
+            </span>
           </label>
         </div>
-        <div class="settings-group">
-          <h3>Cache</h3>
-          <label class="setting-row">
-            <span>Use answer cache</span>
-            <input type="checkbox" id="use-cache-toggle" checked>
+        <div class="settings-section">
+          <div class="section-head">
+            <span class="section-code">03</span>
+            <h2 class="section-title">Cache</h2>
+            <span class="section-line"></span>
+          </div>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Use answer cache</span>
+              <span class="row-desc">Reuse saved exact-question answers</span>
+            </span>
+            <span class="row-control">
+              <span class="switch">
+                <input type="checkbox" id="use-cache-toggle" checked>
+                <span class="switch-track"><span class="switch-knob"></span></span>
+              </span>
+            </span>
           </label>
-          <div class="setting-row">
-            <span>Saved answers <span id="cache-status" class="cache-status"></span></span>
-            <button type="button" id="clear-cache" class="btn-secondary">Clear cache</button>
+          <div class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Saved answers</span>
+              <span class="row-desc">Delete the local answer cache <span id="cache-status" class="cache-status"></span></span>
+            </span>
+            <span class="row-control">
+              <button type="button" id="clear-cache" class="btn btn-outline danger">Clear cache</button>
+            </span>
           </div>
         </div>
         <div class="settings-actions">
-          <button type="button" id="reset-settings" class="btn-secondary">Restore defaults</button>
+          <button type="button" id="reset-settings" class="btn btn-outline">Restore defaults</button>
+          <span class="font-credit">Typeface: HarmonyOS Sans (Huawei Device Co., Ltd.)</span>
         </div>
       </div>
     </section>

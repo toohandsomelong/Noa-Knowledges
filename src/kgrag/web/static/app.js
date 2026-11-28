@@ -22,6 +22,8 @@ const messages = document.getElementById("messages");
 const composer = document.getElementById("composer");
 const input = document.getElementById("input");
 const status = document.getElementById("status");
+const statusText = document.getElementById("status-text");
+const headerCounter = document.getElementById("header-counter");
 const navChat = document.getElementById("nav-chat");
 const navSettings = document.getElementById("nav-settings");
 const chatView = document.getElementById("chat-view");
@@ -47,6 +49,11 @@ const resetSettingsBtn = document.getElementById("reset-settings");
 let settings = loadSettings();
 let isAsking = false;
 let isApplying = false;
+let messageCount = 0;
+
+function updateCounter() {
+  headerCounter.textContent = String(messageCount).padStart(2, "0");
+}
 
 function escapeHtml(text) {
   return text
@@ -194,7 +201,7 @@ function renderSources(result) {
   const nodes = nodeIds.map((id) => `<li>${escapeHtml(id)}</li>`).join("");
   const walks = walkIds.map((id) => `<li>${escapeHtml(id)}</li>`).join("");
   let html = '<details class="sources"><summary>';
-  html += `Sources (${nodeIds.length} nodes, ${walkIds.length} walks)`;
+  html += `Sources / ${nodeIds.length} nodes / ${walkIds.length} walks`;
   html += "</summary>";
   if (nodeIds.length) {
     html += `<div class="source-group">Nodes</div><ul>${nodes}</ul>`;
@@ -234,8 +241,12 @@ function updateVersionNav(bubble) {
 
 function renderBubble(bubble) {
   const result = bubble._versions[bubble._index];
+  const nodeCount = (result.node_ids || []).length;
+  const walkCount = (result.walk_ids || []).length;
   bubble.classList.toggle("abstained", result.abstained);
   bubble.classList.toggle("error", false);
+  bubble.querySelector(".bubble-tag").textContent = result.abstained ? "Abstained" : "Response";
+  bubble.querySelector(".bubble-meta").textContent = `NODES ${nodeCount} / WALKS ${walkCount}`;
   bubble.querySelector(".answer").innerHTML = escapeHtml(result.answer).replace(/\n/g, "<br>");
   bubble.querySelector(".sources-container").innerHTML = renderSources(result);
   updateVersionNav(bubble);
@@ -248,6 +259,8 @@ function setBubbleLoading(bubble, loading) {
     btn.disabled = loading;
   });
   if (loading) {
+    bubble.querySelector(".bubble-tag").textContent = "Regenerating";
+    bubble.querySelector(".bubble-meta").textContent = "";
     bubble.querySelector(".answer").textContent = "Đang tạo lại...";
     bubble.querySelector(".sources-container").innerHTML = "";
     updateVersionNav(bubble);
@@ -256,6 +269,8 @@ function setBubbleLoading(bubble, loading) {
 
 function showBubbleError(bubble, text) {
   bubble.classList.add("error");
+  bubble.querySelector(".bubble-tag").textContent = "Error";
+  bubble.querySelector(".bubble-meta").textContent = "";
   bubble.querySelector(".answer").textContent = text;
   bubble.querySelector(".sources-container").innerHTML = "";
   updateVersionNav(bubble);
@@ -265,6 +280,10 @@ function createBotBubble(question, result) {
   const bubble = document.createElement("div");
   bubble.className = `bubble bot ${result.abstained ? "abstained" : ""}`;
   bubble.innerHTML = `
+    <div class="bubble-head">
+      <span class="bubble-tag">Response</span>
+      <span class="bubble-meta"></span>
+    </div>
     <div class="answer"></div>
     <div class="sources-container"></div>
     <div class="bubble-actions">
@@ -371,6 +390,8 @@ composer.addEventListener("submit", (event) => {
     return;
   }
   appendUser(text);
+  messageCount += 1;
+  updateCounter();
   input.value = "";
   input.rows = 1;
   input.style.height = "auto";
@@ -430,12 +451,14 @@ async function checkHealth() {
     if (response.ok) {
       status.className = "status ok";
       status.title = "Connected";
+      statusText.textContent = "LINK / ONLINE";
     } else {
       throw new Error("bad status");
     }
   } catch {
     status.className = "status down";
     status.title = "Disconnected";
+    statusText.textContent = "LINK / OFFLINE";
   }
 }
 
