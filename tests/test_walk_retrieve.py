@@ -60,6 +60,30 @@ def test_answer_question_uses_context(index_dir):
     assert len(chat.calls) == 1
 
 
+def test_answer_question_includes_trace(index_dir):
+    embedder = FakeEmbedder(dim=8)
+    chat = FakeChat("Trước ngày 15/3.")
+    walks = [
+        _walk("w:a", "a", ["a"], ["Sinh viên được rút học phần trước 15/3."]),
+        _walk("w:b", "b", ["b"], ["Điểm số tính theo thang điểm 10."]),
+    ]
+    walk_lookup = {walk.walk_id: walk for walk in walks}
+    result = answer_question(
+        "Khi nào sinh viên được rút học phần?",
+        index_dir,
+        embedder,
+        chat,
+        walk_lookup=walk_lookup,
+    )
+    assert "trace" in result
+    assert result["trace"]["query"] == "Khi nào sinh viên được rút học phần?"
+    assert result["trace"]["max_context_tokens"] == 4096
+    walk_entries = {w["walk_id"]: w for w in result["trace"]["walks"]}
+    assert "w:a" in walk_entries
+    assert walk_entries["w:a"]["nodes"] == ["a"]
+    assert walk_entries["w:a"]["relations"] == []
+
+
 def test_abstain_when_no_walks(index_dir):
     embedder = FakeEmbedder(dim=8)
     chat = FakeChat("should not be called")
@@ -161,3 +185,4 @@ def test_build_index_cli(tmp_path):
 
     assert (index_dir / "nodes.faiss").exists()
     assert (index_dir / "walks.faiss").exists()
+

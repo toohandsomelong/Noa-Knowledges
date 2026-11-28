@@ -88,6 +88,19 @@ def create_app(service: QAService) -> FastAPI:
         logger.info("answer cache cleared records=%d", cleared)
         return JSONResponse({"ok": True, "cleared": cleared})
 
+    @app.post("/api/reindex")
+    def reindex() -> JSONResponse:
+        try:
+            result = service.reindex()
+        except FileNotFoundError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=404)
+        logger.info(
+            "reindex complete nodes=%s walks=%s",
+            result.get("nodes"),
+            result.get("walks"),
+        )
+        return JSONResponse({"ok": True, **result})
+
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app
 

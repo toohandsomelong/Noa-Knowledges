@@ -29,6 +29,12 @@
   <symbol id="icon-chevron-right" viewBox="0 0 24 24">
     <path d="M9 18l6-6-6-6"/>
   </symbol>
+  <symbol id="icon-graph" viewBox="0 0 24 24">
+    <circle cx="6" cy="18" r="3"/>
+    <circle cx="18" cy="18" r="3"/>
+    <circle cx="12" cy="6" r="3"/>
+    <path d="M6 18l6-12M18 18l-6-12"/>
+  </symbol>
 </svg>
 <div class="hud-frame">
   <aside class="rail">
@@ -56,6 +62,15 @@
         <span class="rail-copy">
           <span class="rail-code">02</span>
           <span class="rail-label">Settings</span>
+        </span>
+      </a>
+      <a href="#graph" id="nav-graph" class="rail-item" aria-label="Graph">
+        <span class="rail-icon">
+          <svg class="icon" aria-hidden="true"><use href="#icon-graph"></use></svg>
+        </span>
+        <span class="rail-copy">
+          <span class="rail-code">03</span>
+          <span class="rail-label">Graph</span>
         </span>
       </a>
     </nav>
@@ -259,14 +274,70 @@
             </span>
           </div>
         </div>
+        <div class="settings-section">
+          <div class="section-head">
+            <span class="section-code">04</span>
+            <h2 class="section-title">Retrieval index</h2>
+            <span class="section-line"></span>
+          </div>
+          <div class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Rebuild index</span>
+              <span class="row-desc">Regenerate walks and FAISS index from the graph <span id="reindex-status" class="cache-status"></span></span>
+            </span>
+            <span class="row-control">
+              <button type="button" id="reindex" class="btn btn-outline">Reindex</button>
+            </span>
+          </div>
+        </div>
         <div class="settings-actions">
           <button type="button" id="reset-settings" class="btn btn-outline">Restore defaults</button>
           <span class="font-credit">Typeface: HarmonyOS Sans (Huawei Device Co., Ltd.)</span>
         </div>
       </div>
     </section>
+    <section id="graph-view" class="view">
+      <header class="module-header">
+        <div class="header-top">
+          <div class="breadcrumb">// NOA-KGS / <span class="crumb-current">GRAPH</span></div>
+          <div class="header-code">MOD.03</div>
+        </div>
+        <div class="header-main">
+          <div class="header-copy">
+            <h1 class="module-title">Graph</h1>
+            <div class="module-subtitle">Retrieved nodes and walks</div>
+          </div>
+          <div class="chip counter-chip" id="graph-stats">NO DATA</div>
+        </div>
+        <div class="header-rule">
+          <span class="rule-lead"></span>
+          <span class="rule-line"></span>
+          <span class="rule-ladder"></span>
+        </div>
+      </header>
+      <div class="graph-layout">
+        <div class="graph-toolbar">
+          <div class="graph-query" id="graph-query"></div>
+          <div class="graph-legend">
+            <span class="legend-item"><span class="legend-dot retrieved"></span>Retrieved</span>
+            <span class="legend-item"><span class="legend-dot neighbor"></span>Neighbor</span>
+            <span class="legend-item"><span class="legend-line contains"></span>Contains</span>
+            <span class="legend-item"><span class="legend-line references"></span>References</span>
+            <span class="legend-item"><span class="legend-line walk"></span>Selected walk</span>
+          </div>
+          <div class="graph-actions">
+            <button type="button" id="graph-fit" class="btn btn-outline">Fit</button>
+            <button type="button" id="graph-clear" class="btn btn-outline">Clear</button>
+          </div>
+        </div>
+        <div id="cy" class="graph-canvas"></div>
+        <div id="graph-empty" class="graph-empty">Ask a question and click "View graph" on an answer to see the retrieved subgraph.</div>
+        <div class="graph-detail" id="graph-detail"></div>
+      </div>
+    </section>
   </main>
 </div>
+<script src="/static/vendor/cytoscape.min.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -11,7 +11,10 @@ from kgrag.answer_cache import AnswerCache
 from kgrag.providers import DEFAULT_CHAT_MODEL, DEFAULT_EMBED_MODEL, DEFAULT_OLLAMA_URL, ChatModel, Embedder, OllamaChat, OllamaEmbedder
 from kgrag.retrieval import Index, build_index, load_index, retrieve
 from kgrag.verbalize import VerbalizationCache, build_walk_verbalization_map
-from kgrag.walks import load_walks
+from kgrag.walks import Walk, load_walks
+
+
+_NODE_TEXT_PREVIEW_CHARS = 600
 
 
 DEFAULT_ABSTAIN_TEXT = "Tôi không biết câu trả lời"
@@ -19,7 +22,7 @@ DEFAULT_ABSTAIN_TEXT = "Tôi không biết câu trả lời"
 SYSTEM_PROMPT = (
     "Bạn là trợ lý trả lời câu hỏi về quy chế đào tạo đại học. "
     "Chỉ sử dụng thông tin trong NGỮ CẢNH dưới đây. "
-    "Nếu ngữ cảnh không đủ để trả lời, hãy trả lời đúng: {abstain_text}. "
+    "Nếu ngữ cảnh không đủ để trả lời, hãy trả lời rằng: {abstain_text}. "
     "Trả lời ngắn gọn, nêu rõ điều/khoản/điểm nếu có."
 )
 
@@ -37,7 +40,48 @@ def _answer(
     abstain_text: str,
 ) -> str:
     messages = _build_prompt(question, context, abstain_text)
+    print(messages)
     return chat.chat(messages, temperature=0.0, num_predict=512, seed=42)
+
+
+def _build_trace(
+    result: dict[str, Any],
+    walk_lookup: dict[str, Walk],
+    max_context_tokens: int,
+) -> dict[str, Any]:
+    """Build a serializable trace of the retrieval step."""
+    nodes = [
+        {
+            "node_id": node["node_id"],
+            "score": node["score"],
+            "text": node["node_text"][:_NODE_TEXT_PREVIEW_CHARS],
+        }
+        for node in result["nodes"]
+    ]
+    walks: list[dict[str, Any]] = []
+    for walk in result["walks"]:
+        path = walk_lookup.get(walk["walk_id"])
+        walks.append(
+            {
+                "walk_id": walk["walk_id"],
+                "start_node": walk["start_node"],
+                "score": walk["score"],
+                "text": walk["text"],
+                "nodes": list(path.nodes) if path else [],
+                "relations": list(path.relations) if path else [],
+                "labels": list(path.node_labels) if path else [],
+            }
+        )
+    return {
+        "query": result["query"],
+        "nodes": nodes,
+        "walks": walks,
+        "context": result["context"],
+        "context_tokens": result["context_tokens"],
+        "context_chars": result["context_chars"],
+        "max_context_tokens": max_context_tokens,
+        "truncated": result.get("truncated", False),
+    }
 
 
 def answer_question(
@@ -54,6 +98,7 @@ def answer_question(
     cache: AnswerCache | None = None,
     re_cache: bool = False,
     index: Index | None = None,
+    walk_lookup: dict[str, Walk] | None = None,
 ) -> dict[str, Any]:
     """Answer a single question using Walk&Retrieve."""
     if cache is not None and not re_cache:
@@ -61,6 +106,7 @@ def answer_question(
         if cached is not None:
             return cached
 
+    walk_lookup = walk_lookup or {}
     if index is None:
         index = load_index(index_dir)
     result = retrieve(
@@ -72,6 +118,7 @@ def answer_question(
         max_context_tokens=max_context_tokens,
         min_node_score=min_node_score,
     )
+    trace = _build_trace(result, walk_lookup, max_context_tokens)
 
     if not result["walks"]:
         answer_result = {
@@ -84,6 +131,7 @@ def answer_question(
             "context_tokens": 0,
             "context_chars": 0,
             "retrieved_walk_scores": {},
+            "trace": trace,
         }
     else:
         answer = _answer(question, result["context"], chat, abstain_text)
@@ -100,6 +148,7 @@ def answer_question(
             "retrieved_walk_scores": {
                 w["walk_id"]: round(w["score"], 6) for w in result["walks"]
             },
+            "trace": trace,
         }
 
     if cache is not None:

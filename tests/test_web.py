@@ -18,6 +18,7 @@ class _FakeService:
         self.stopped = False
         self.last_kwargs: dict[str, Any] = {}
         self.cleared = 0
+        self.reindex_count = 0
 
     def ask(self, question: str, **kwargs):
         self.last_kwargs = kwargs
@@ -30,11 +31,29 @@ class _FakeService:
             "node_ids": ["regulation:dieu-1"],
             "walk_ids": ["bfs:regulation:dieu-1:0"],
             "context_tokens": 123,
+            "trace": {
+                "query": question,
+                "nodes": [{"node_id": "regulation:dieu-1", "score": 0.75, "text": "text"}],
+                "walks": [{"walk_id": "bfs:regulation:dieu-1:0", "start_node": "regulation:dieu-1", "score": 0.6, "text": "walk text", "nodes": ["regulation:dieu-1"], "relations": [], "labels": ["Điều 1"]}],
+                "context_tokens": 123,
+                "context_chars": 400,
+                "max_context_tokens": 4096,
+                "truncated": False,
+            },
+            "graph": {
+                "nodes": [{"id": "regulation:dieu-1", "label": "Điều 1", "level": "article", "text": "text", "retrieved": True, "score": 0.75}],
+                "edges": [],
+                "center_ids": ["regulation:dieu-1"],
+            },
         }
 
     def clear_cache(self):
         self.cleared += 1
         return 3
+
+    def reindex(self):
+        self.reindex_count += 1
+        return {"nodes": 10, "walks": 20}
 
     def stop(self):
         self.stopped = True
@@ -69,6 +88,16 @@ def test_ask(client):
     assert data["abstained"] is False
     assert data["node_ids"] == ["regulation:dieu-1"]
     assert data["walk_ids"] == ["bfs:regulation:dieu-1:0"]
+
+
+def test_ask_trace_and_graph(client):
+    response = client.post("/api/ask", json={"question": "Hello?"})
+    assert response.status_code == 200
+    data = response.json()
+    assert "trace" in data
+    assert "graph" in data
+    assert data["trace"]["query"] == "Hello?"
+    assert data["graph"]["center_ids"] == ["regulation:dieu-1"]
 
 
 def test_ask_empty_question(client):
@@ -143,6 +172,53 @@ def test_clear_cache(client):
     assert client.app.state.service.cleared == 1
 
 
+def test_reindex_endpoint(client):
+    response = client.post("/api/reindex")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "nodes": 10, "walks": 20}
+    assert client.app.state.service.reindex_count == 1
+
+
+def test_service_reindex(tmp_path):
+    import networkx as nx
+
+    from kgrag.kg import save_graph
+    from kgrag.providers import FakeChat, FakeEmbedder
+    from kgrag.web.service import QAService
+
+    graph = nx.MultiDiGraph()
+    graph.add_node("regulation", level="document", parent_id="", title="QC", text="Quy chế")
+    graph.add_node(
+        "regulation:dieu-1",
+        level="article",
+        parent_id="regulation",
+        title="Điều 1",
+        text="Điều 1 text",
+    )
+    graph.add_edge("regulation", "regulation:dieu-1", relation="contains")
+
+    graph_path = tmp_path / "structural_graph.graphml"
+    save_graph(graph, graph_path)
+
+    service = QAService(
+        index_dir=tmp_path / "index",
+        chat=FakeChat(),
+        embedder=FakeEmbedder(),
+        cache=None,
+        manager=None,
+        graph_path=graph_path,
+        walks_path=tmp_path / "walks.jsonl",
+    )
+
+    result = service.reindex()
+
+    assert result["nodes"] == 2
+    assert result["walks"] >= 2
+    assert "regulation:dieu-1" in service.index.node_ids
+    assert (tmp_path / "walks.jsonl").exists()
+    assert (tmp_path / "index" / "nodes.faiss").exists()
+
+
 def test_service_clear_cache(tmp_path):
     from kgrag.answer_cache import AnswerCache
     from kgrag.providers import FakeChat, FakeEmbedder
@@ -163,3 +239,56 @@ def test_service_clear_cache(tmp_path):
     assert service.clear_cache() == 1
     assert cache.records == {}
     assert not cache_path.exists()
+
+
+def test_build_graph_payload():
+    import networkx as nx
+
+    from kgrag.walks import Walk
+    from kgrag.web.service import _build_graph_payload
+
+    graph = nx.MultiDiGraph()
+    graph.add_node(
+        "a",
+        level="article",
+        title="Điều 1",
+        citation_label="Điều 1",
+        text="Điều 1 text",
+    )
+    graph.add_node(
+        "b",
+        level="clause",
+        title="khoản 1",
+        citation_label="khoản 1",
+        text="khoản 1 text",
+    )
+    graph.add_edge("a", "b", relation="contains")
+    graph.add_edge("b", "a", relation="references", ref_kind="dieu")
+
+    walk = Walk(
+        walk_id="w:a",
+        strategy="bfs",
+        start_node="a",
+        nodes=tuple(["a", "b"]),
+        relations=tuple(["contains"]),
+        node_labels=tuple(["Điều 1", "khoản 1"]),
+        node_texts=tuple(["Điều 1 text", "khoản 1 text"]),
+        template_text="x",
+        graph_hash="gh",
+    )
+
+    payload = _build_graph_payload(
+        ["a"],
+        ["w:a"],
+        graph,
+        walk_lookup={"w:a": walk},
+        trace=None,
+    )
+
+    ids = {node["id"] for node in payload["nodes"]}
+    assert ids == {"a", "b"}
+    assert any(node["id"] == "a" and node["retrieved"] for node in payload["nodes"])
+    relations = {(edge["source"], edge["target"], edge["relation"]) for edge in payload["edges"]}
+    assert ("a", "b", "contains") in relations
+    assert ("b", "a", "references") in relations
+    assert any(edge["on_walk"] for edge in payload["edges"])

@@ -239,15 +239,19 @@ def retrieve(
     context_parts: list[str] = []
     context_tokens = 0
     kept_walks: list[dict[str, Any]] = []
+    truncated = False
     for walk in deduped_walks:
         tokens = token_count(walk["text"])
         if context_tokens + tokens > max_context_tokens and context_parts:
+            truncated = True
             break
         available = max_context_tokens - context_tokens
         part = truncate_to_tokens(walk["text"], available)
         context_parts.append(part)
         context_tokens += token_count(part)
         kept_walks.append(walk)
+        if part != walk["text"]:
+            truncated = True
 
     context = "\n\n".join(context_parts)
 
@@ -259,4 +263,5 @@ def retrieve(
         "context_tokens": context_tokens,
         "context_chars": len(context),
         "retrieved_walk_count": len(kept_walks),
+        "truncated": truncated,
     }

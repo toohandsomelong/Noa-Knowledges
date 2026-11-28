@@ -26,8 +26,17 @@ const statusText = document.getElementById("status-text");
 const headerCounter = document.getElementById("header-counter");
 const navChat = document.getElementById("nav-chat");
 const navSettings = document.getElementById("nav-settings");
+const navGraph = document.getElementById("nav-graph");
 const chatView = document.getElementById("chat-view");
 const settingsView = document.getElementById("settings-view");
+const graphView = document.getElementById("graph-view");
+const graphStats = document.getElementById("graph-stats");
+const graphQuery = document.getElementById("graph-query");
+const graphEmpty = document.getElementById("graph-empty");
+const graphDetail = document.getElementById("graph-detail");
+const graphFitBtn = document.getElementById("graph-fit");
+const graphClearBtn = document.getElementById("graph-clear");
+const cyContainer = document.getElementById("cy");
 
 const themeToggle = document.getElementById("theme-toggle");
 const fontSizeSelect = document.getElementById("font-size-select");
@@ -44,12 +53,16 @@ const minScoreValue = document.getElementById("min-score-value");
 const useCacheToggle = document.getElementById("use-cache-toggle");
 const clearCacheBtn = document.getElementById("clear-cache");
 const cacheStatus = document.getElementById("cache-status");
+const reindexBtn = document.getElementById("reindex");
+const reindexStatus = document.getElementById("reindex-status");
 const resetSettingsBtn = document.getElementById("reset-settings");
 
 let settings = loadSettings();
 let isAsking = false;
 let isApplying = false;
 let messageCount = 0;
+let cy = null;
+let currentGraphResult = null;
 
 function updateCounter() {
   headerCounter.textContent = String(messageCount).padStart(2, "0");
@@ -153,6 +166,29 @@ async function clearCache() {
     cacheStatus.textContent = "Failed";
   } finally {
     clearCacheBtn.disabled = false;
+  }
+}
+
+async function reindex() {
+  if (!window.confirm("Regenerate walks and FAISS index from the graph? This can take a few minutes.")) {
+    return;
+  }
+  reindexBtn.disabled = true;
+  reindexStatus.textContent = "Reindexing...";
+  try {
+    const response = await fetch("/api/reindex", {method: "POST"});
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || "reindex failed");
+    }
+    reindexStatus.textContent = `Done (${data.nodes} nodes / ${data.walks} walks)`;
+    setTimeout(() => {
+      reindexStatus.textContent = "";
+    }, 5000);
+  } catch (error) {
+    reindexStatus.textContent = error.message || "Failed";
+  } finally {
+    reindexBtn.disabled = false;
   }
 }
 
@@ -290,6 +326,9 @@ function createBotBubble(question, result) {
       <button class="action-btn regen" title="Regenerate" aria-label="Regenerate">
         <svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg>
       </button>
+      <button class="action-btn graph" title="View graph" aria-label="View graph">
+        <svg class="icon" aria-hidden="true"><use href="#icon-graph"></use></svg>
+      </button>
       <div class="version-nav hidden">
         <button class="action-btn prev" title="Previous version" aria-label="Previous version">
           <svg class="icon" aria-hidden="true"><use href="#icon-chevron-left"></use></svg>
@@ -307,6 +346,9 @@ function createBotBubble(question, result) {
 
   bubble.querySelector(".regen").addEventListener("click", () => {
     ask(question, bubble, true);
+  });
+  bubble.querySelector(".graph").addEventListener("click", () => {
+    showGraphForBubble(bubble);
   });
   bubble.querySelector(".prev").addEventListener("click", () => {
     if (bubble._index > 0) {
@@ -421,18 +463,29 @@ maxContextInput.addEventListener("input", updateSettingsFromUi);
 minScoreInput.addEventListener("input", updateSettingsFromUi);
 useCacheToggle.addEventListener("change", updateSettingsFromUi);
 clearCacheBtn.addEventListener("click", clearCache);
+reindexBtn.addEventListener("click", reindex);
 resetSettingsBtn.addEventListener("click", resetSettings);
 
 function switchView(view) {
+  chatView.classList.remove("active");
+  settingsView.classList.remove("active");
+  graphView.classList.remove("active");
+  navChat.classList.remove("active");
+  navSettings.classList.remove("active");
+  navGraph.classList.remove("active");
+
   if (view === "settings") {
-    chatView.classList.remove("active");
     settingsView.classList.add("active");
-    navChat.classList.remove("active");
     navSettings.classList.add("active");
+  } else if (view === "graph") {
+    graphView.classList.add("active");
+    navGraph.classList.add("active");
+    if (cy) {
+      cy.resize();
+      cy.fit(cy.elements(), 48);
+    }
   } else {
-    settingsView.classList.remove("active");
     chatView.classList.add("active");
-    navSettings.classList.remove("active");
     navChat.classList.add("active");
     input.focus();
   }
@@ -440,7 +493,7 @@ function switchView(view) {
 
 function onHashChange() {
   const hash = window.location.hash.replace("#", "");
-  switchView(hash === "settings" ? "settings" : "chat");
+  switchView(hash === "settings" ? "settings" : hash === "graph" ? "graph" : "chat");
 }
 
 window.addEventListener("hashchange", onHashChange);
@@ -461,6 +514,227 @@ async function checkHealth() {
     statusText.textContent = "LINK / OFFLINE";
   }
 }
+
+function getCyColor(variable, fallback) {
+  const value = getComputedStyle(document.body).getPropertyValue(variable).trim();
+  return value || fallback;
+}
+
+function getCyStyle() {
+  const accent = getCyColor("--accent", "#55c7f2");
+  const text = getCyColor("--text", "#111827");
+  const muted = getCyColor("--text-muted", "#7a8896");
+  const surface = getCyColor("--surface", "#ffffff");
+  const border = getCyColor("--border", "#c9daea");
+  return [
+    {
+      selector: "node",
+      style: {
+        "background-color": surface,
+        "border-color": border,
+        "border-width": 2,
+        label: "data(label)",
+        color: text,
+        "font-size": "12px",
+        "text-valign": "center",
+        "text-halign": "center",
+        "text-wrap": "wrap",
+        "text-max-width": "140px",
+        width: "mapData(score, 0, 1, 28, 48)",
+        height: "mapData(score, 0, 1, 28, 48)",
+      },
+    },
+    {
+      selector: "node.retrieved",
+      style: {
+        "background-color": accent,
+        "border-color": accent,
+        color: text,
+        "font-weight": "bold",
+      },
+    },
+    {
+      selector: "node.neighbor",
+      style: {
+        "background-color": surface,
+        "border-color": muted,
+        color: muted,
+      },
+    },
+    {
+      selector: "edge",
+      style: {
+        width: 2,
+        "line-color": border,
+        "target-arrow-color": border,
+        "target-arrow-shape": "triangle",
+        "curve-style": "bezier",
+        label: "data(relation)",
+        color: muted,
+        "font-size": "10px",
+        "text-rotation": "autorotate",
+        "text-margin-y": -8,
+      },
+    },
+    {
+      selector: "edge.references",
+      style: {
+        "line-style": "dashed",
+      },
+    },
+    {
+      selector: "edge.on-walk",
+      style: {
+        "line-color": accent,
+        "target-arrow-color": accent,
+        width: 4,
+        "z-index": 999,
+      },
+    },
+  ];
+}
+
+function renderGraph(result) {
+  if (!result || !result.graph || !result.graph.nodes.length) {
+    graphEmpty.style.display = "flex";
+    cyContainer.style.display = "none";
+    graphDetail.innerHTML = "";
+    graphStats.textContent = "NO DATA";
+    graphQuery.textContent = "";
+    return;
+  }
+
+  graphEmpty.style.display = "none";
+  cyContainer.style.display = "block";
+
+  if (!cy) {
+    cy = cytoscape({
+      container: cyContainer,
+      style: getCyStyle(),
+      minZoom: 0.15,
+      maxZoom: 3,
+      wheelSensitivity: 0.3,
+    });
+    cy.on("tap", "node", (event) => {
+      showNodeDetail(event.target);
+    });
+    cy.on("tap", "edge", (event) => {
+      showEdgeDetail(event.target);
+    });
+    cy.on("tap", (event) => {
+      if (event.target === cy) {
+        graphDetail.innerHTML = "";
+      }
+    });
+  } else {
+    cy.style(getCyStyle());
+  }
+
+  const elements = [];
+  for (const node of result.graph.nodes) {
+    elements.push({
+      data: {
+        id: node.id,
+        label: node.label,
+        level: node.level,
+        text: node.text,
+        score: node.score,
+        retrieved: node.retrieved,
+      },
+      classes: node.retrieved ? "retrieved" : "neighbor",
+    });
+  }
+  for (const edge of result.graph.edges) {
+    const classes = [edge.relation];
+    if (edge.on_walk) {
+      classes.push("on-walk");
+    }
+    elements.push({
+      data: {
+        id: `${edge.source}->${edge.target}:${edge.relation}`,
+        source: edge.source,
+        target: edge.target,
+        relation: edge.relation,
+        ref_kind: edge.ref_kind,
+        on_walk: edge.on_walk,
+      },
+      classes: classes.join(" "),
+    });
+  }
+
+  cy.elements().remove();
+  cy.add(elements);
+  const layout = cy.layout({
+    name: "cose",
+    padding: 48,
+    nodeRepulsion: 12000,
+    idealEdgeLength: 140,
+    edgeElasticity: 100,
+    gravity: 0.2,
+    numIter: 1000,
+    nodeDimensionsIncludeLabels: true,
+    animate: true,
+    animationDuration: 300,
+  });
+  layout.one("layoutstop", () => {
+    cy.resize();
+    cy.fit(cy.elements(), 48);
+  });
+  layout.run();
+
+  graphQuery.textContent = result.question || result.trace?.query || "";
+  const nodeCount = result.graph.nodes.length;
+  const edgeCount = result.graph.edges.length;
+  const walkCount = (result.walk_ids || []).length;
+  graphStats.textContent = `${nodeCount} NODES / ${edgeCount} EDGES / ${walkCount} WALKS`;
+}
+
+function showNodeDetail(node) {
+  const data = node.data();
+  const lines = [
+    `<strong>${escapeHtml(data.label)}</strong>`,
+    `<span class="detail-meta">${escapeHtml(data.level || "node")} / score ${Number(data.score || 0).toFixed(3)}</span>`,
+  ];
+  if (data.text) {
+    lines.push(`<p class="detail-text">${escapeHtml(data.text)}</p>`);
+  }
+  graphDetail.innerHTML = lines.join("");
+}
+
+function showEdgeDetail(edge) {
+  const data = edge.data();
+  const relation = data.relation || "edge";
+  const ref = data.ref_kind ? ` (${data.ref_kind})` : "";
+  graphDetail.innerHTML = `<strong>${escapeHtml(relation)}${escapeHtml(ref)}</strong><p class="detail-text">${escapeHtml(data.source)} &rarr; ${escapeHtml(data.target)}</p>`;
+}
+
+function showGraphForBubble(bubble) {
+  const result = bubble._versions[bubble._index];
+  if (!result) {
+    return;
+  }
+  currentGraphResult = result;
+  renderGraph(result);
+  window.location.hash = "graph";
+  switchView("graph");
+}
+
+graphFitBtn.addEventListener("click", () => {
+  if (cy) {
+    cy.fit(cy.elements(), 48);
+  }
+});
+
+graphClearBtn.addEventListener("click", () => {
+  currentGraphResult = null;
+  renderGraph(null);
+});
+
+themeToggle.addEventListener("change", () => {
+  if (cy && currentGraphResult) {
+    renderGraph(currentGraphResult);
+  }
+});
 
 applySettings();
 onHashChange();
