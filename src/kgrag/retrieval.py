@@ -128,6 +128,23 @@ def build_index(
 def load_index(index_dir: str | Path) -> Index:
     """Load a previously built FAISS index."""
     index_dir = Path(index_dir)
+    required = [
+        index_dir / "nodes.faiss",
+        index_dir / "walks.faiss",
+        index_dir / "node_vectors.npy",
+        index_dir / "walk_vectors.npy",
+        index_dir / "node_ids.json",
+        index_dir / "walk_ids.json",
+        index_dir / "node_texts.json",
+        index_dir / "walk_texts.json",
+        index_dir / "index_meta.json",
+        index_dir / "walk_meta.jsonl",
+    ]
+    missing = [str(path) for path in required if not path.exists()]
+    if missing:
+        raise FileNotFoundError(
+            f"index files missing at {index_dir}: {', '.join(missing)}"
+        )
 
     node_index = faiss.read_index(str(index_dir / "nodes.faiss"))
     walk_index = faiss.read_index(str(index_dir / "walks.faiss"))
@@ -265,3 +282,8 @@ def retrieve(
         "retrieved_walk_count": len(kept_walks),
         "truncated": truncated,
     }
+
+
+def index_is_empty(index: Index | None) -> bool:
+    """Return True if the index is missing or contains no walks."""
+    return index is None or len(index.walk_ids) == 0

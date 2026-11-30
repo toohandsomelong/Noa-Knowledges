@@ -7,14 +7,15 @@ import socket
 import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from kgrag.web.service import QAService
+from kgrag.web.service import EmptyIndexError, QAService
 
 logger = logging.getLogger("kgrag.web")
 
@@ -30,6 +31,11 @@ class AskRequest(BaseModel):
     min_node_score: float | None = Field(default=None, ge=0.0, le=1.0)
     use_cache: bool | None = None
     re_cache: bool = False
+    index_mode: Literal["verbalized", "raw"] | None = None
+
+
+class ReindexRequest(BaseModel):
+    index_mode: Literal["verbalized", "raw"] = "verbalized"
 
 
 def _port_is_free(port: int) -> bool:
@@ -58,6 +64,13 @@ def create_app(service: QAService) -> FastAPI:
     app = FastAPI(title="Noa-Knowledges", lifespan=_lifespan)
     app.state.service = service
 
+    @app.middleware("http")
+    async def no_cache_assets(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        return response
+
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
@@ -77,6 +90,16 @@ def create_app(service: QAService) -> FastAPI:
                 min_node_score=req.min_node_score,
                 use_cache=req.use_cache,
                 re_cache=req.re_cache,
+                index_mode=req.index_mode or "verbalized",
+            )
+        except EmptyIndexError as exc:
+            return JSONResponse(
+                {
+                    "error": str(exc),
+                    "code": "empty_index",
+                    "index_mode": exc.index_mode,
+                },
+                status_code=409,
             )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
@@ -89,13 +112,14 @@ def create_app(service: QAService) -> FastAPI:
         return JSONResponse({"ok": True, "cleared": cleared})
 
     @app.post("/api/reindex")
-    def reindex() -> JSONResponse:
+    def reindex(req: ReindexRequest) -> JSONResponse:
         try:
-            result = service.reindex()
+            result = service.reindex(index_mode=req.index_mode)
         except FileNotFoundError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
         logger.info(
-            "reindex complete nodes=%s walks=%s",
+            "reindex complete mode=%s nodes=%s walks=%s",
+            result.get("index_mode"),
             result.get("nodes"),
             result.get("walks"),
         )

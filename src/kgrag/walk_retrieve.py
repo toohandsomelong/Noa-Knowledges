@@ -9,8 +9,12 @@ from typing import Any
 
 from kgrag.answer_cache import AnswerCache
 from kgrag.providers import DEFAULT_CHAT_MODEL, DEFAULT_EMBED_MODEL, DEFAULT_OLLAMA_URL, ChatModel, Embedder, OllamaChat, OllamaEmbedder
-from kgrag.retrieval import Index, build_index, load_index, retrieve
-from kgrag.verbalize import VerbalizationCache, build_walk_verbalization_map
+from kgrag.retrieval import Index, build_index, index_is_empty, load_index, retrieve
+from kgrag.verbalize import (
+    DEFAULT_VERBALIZATIONS_PATH,
+    VerbalizationCache,
+    build_walk_verbalization_map,
+)
 from kgrag.walks import Walk, load_walks
 
 
@@ -38,9 +42,10 @@ def _answer(
     context: str,
     chat: ChatModel,
     abstain_text: str,
+    index_mode: str = "verbalized",
 ) -> str:
     messages = _build_prompt(question, context, abstain_text)
-    print(messages)
+    print(f"index_mode={index_mode}", messages)
     return chat.chat(messages, temperature=0.0, num_predict=512, seed=42)
 
 
@@ -99,6 +104,7 @@ def answer_question(
     re_cache: bool = False,
     index: Index | None = None,
     walk_lookup: dict[str, Walk] | None = None,
+    index_mode: str = "verbalized",
 ) -> dict[str, Any]:
     """Answer a single question using Walk&Retrieve."""
     if cache is not None and not re_cache:
@@ -134,7 +140,7 @@ def answer_question(
             "trace": trace,
         }
     else:
-        answer = _answer(question, result["context"], chat, abstain_text)
+        answer = _answer(question, result["context"], chat, abstain_text, index_mode)
         abstained = answer.strip() == abstain_text.strip()
         answer_result = {
             "question": question,
@@ -205,13 +211,19 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--verbalizations",
-        default="artifacts/kg/verbalizations.jsonl",
+        default=str(DEFAULT_VERBALIZATIONS_PATH),
         help="Path to verbalizations cache",
     )
     parser.add_argument(
-        "--verbalization-model",
-        default=DEFAULT_CHAT_MODEL,
-        help="Model key used in the verbalization cache",
+        "--raw-index-dir",
+        default="artifacts/kg/index-raw",
+        help="Directory for the raw (non-verbalized) FAISS index",
+    )
+    parser.add_argument(
+        "--index-mode",
+        choices=["verbalized", "raw"],
+        default="verbalized",
+        help="Which index mode to build or query",
     )
     parser.add_argument(
         "--top-k-nodes",
@@ -274,23 +286,27 @@ def main() -> None:
 
     if args.build_index:
         walks = load_walks(args.walks)
-        cache = VerbalizationCache.load(Path(args.verbalizations))
-        verbalization_map = build_walk_verbalization_map(
-            walks, cache, model=args.verbalization_model
-        )
+        out_dir = args.index_dir if args.index_mode == "verbalized" else args.raw_index_dir
+        if args.index_mode == "verbalized":
+            cache = VerbalizationCache.load(Path(args.verbalizations))
+            verbalization_map = build_walk_verbalization_map(walks, cache)
+        else:
+            verbalization_map = {}
         index = build_index(
             walks,
             verbalization_map,
             embedder,
-            args.index_dir,
+            out_dir,
             max_node_desc_chars=args.max_node_desc_chars,
         )
         print(
             json.dumps(
                 {
+                    "index_mode": args.index_mode,
                     "nodes": len(index.node_ids),
                     "walks": len(index.walk_ids),
                     "dim": index.metadata["dim"],
+                    "empty": index_is_empty(index),
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -318,13 +334,27 @@ def main() -> None:
     if not questions:
         raise SystemExit("Provide --question or --questions-file")
 
+    index_dir = args.raw_index_dir if args.index_mode == "raw" else args.index_dir
+    try:
+        index = load_index(index_dir)
+    except FileNotFoundError:
+        raise SystemExit(
+            f"[note] No index for mode '{args.index_mode}' at {index_dir}. "
+            f"Build it first: --build-index --index-mode {args.index_mode}"
+        )
+    if index_is_empty(index):
+        raise SystemExit(
+            f"[note] Index for mode '{args.index_mode}' at {index_dir} is empty. "
+            f"Rebuild it: --build-index --index-mode {args.index_mode}"
+        )
+
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as handle:
         for question in questions:
             result = answer_question(
                 question,
-                args.index_dir,
+                index_dir,
                 embedder,
                 chat,
                 top_k_nodes=args.top_k_nodes,
@@ -333,6 +363,8 @@ def main() -> None:
                 abstain_text=args.abstain_text,
                 cache=cache,
                 re_cache=args.re_cache,
+                index=index,
+                index_mode=args.index_mode,
             )
             handle.write(json.dumps(result, ensure_ascii=False))
             handle.write("\n")

@@ -200,10 +200,10 @@
             </span>
             <span class="row-control">
               <span class="range-wrap">
-                <input type="range" id="top-k-nodes" min="1" max="5" value="3">
+                <input type="range" id="top-k-nodes" min="1" max="5" value="5">
                 <span class="range-ticks"></span>
               </span>
-              <span class="value-chip" id="top-k-nodes-value">3</span>
+              <span class="value-chip" id="top-k-nodes-value">5</span>
             </span>
           </label>
           <label class="row-plate">
@@ -213,10 +213,10 @@
             </span>
             <span class="row-control">
               <span class="range-wrap">
-                <input type="range" id="top-k-walks" min="1" max="5" value="3">
+                <input type="range" id="top-k-walks" min="1" max="5" value="5">
                 <span class="range-ticks"></span>
               </span>
-              <span class="value-chip" id="top-k-walks-value">3</span>
+              <span class="value-chip" id="top-k-walks-value">5</span>
             </span>
           </label>
           <label class="row-plate">
@@ -243,6 +243,18 @@
                 <span class="range-ticks"></span>
               </span>
               <span class="value-chip" id="min-score-value">Off</span>
+            </span>
+          </label>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Verbalized walks</span>
+              <span class="row-desc">On = LLM-rewritten walks; Off = raw template text</span>
+            </span>
+            <span class="row-control">
+              <span class="switch">
+                <input type="checkbox" id="verbalized-toggle" checked>
+                <span class="switch-track"><span class="switch-knob"></span></span>
+              </span>
             </span>
           </label>
         </div>

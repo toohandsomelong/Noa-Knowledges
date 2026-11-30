@@ -5,11 +5,12 @@ const DEFAULT_SETTINGS = {
   fontSize: "medium",
   autoScroll: true,
   showSources: true,
-  topKNodes: 3,
-  topKWalks: 3,
+  topKNodes: 5,
+  topKWalks: 5,
   maxContextTokens: 4096,
   minScore: 0,
   useCache: true,
+  verbalized: true,
 };
 
 const FONT_SIZE_PX = {
@@ -50,7 +51,9 @@ const topKNodesValue = document.getElementById("top-k-nodes-value");
 const topKWalksValue = document.getElementById("top-k-walks-value");
 const maxContextValue = document.getElementById("max-context-value");
 const minScoreValue = document.getElementById("min-score-value");
+const verbalizedToggle = document.getElementById("verbalized-toggle");
 const useCacheToggle = document.getElementById("use-cache-toggle");
+
 const clearCacheBtn = document.getElementById("clear-cache");
 const cacheStatus = document.getElementById("cache-status");
 const reindexBtn = document.getElementById("reindex");
@@ -114,6 +117,9 @@ function applySettings() {
   topKWalksInput.value = String(settings.topKWalks);
   maxContextInput.value = String(settings.maxContextTokens);
   minScoreInput.value = String(settings.minScore);
+  if (verbalizedToggle) {
+    verbalizedToggle.checked = settings.verbalized;
+  }
   useCacheToggle.checked = settings.useCache;
   topKNodesValue.textContent = String(settings.topKNodes);
   topKWalksValue.textContent = String(settings.topKWalks);
@@ -135,6 +141,9 @@ function updateSettingsFromUi() {
   settings.topKWalks = parseInt(topKWalksInput.value, 10);
   settings.maxContextTokens = parseInt(maxContextInput.value, 10);
   settings.minScore = parseFloat(minScoreInput.value);
+  if (verbalizedToggle) {
+    settings.verbalized = verbalizedToggle.checked;
+  }
   settings.useCache = useCacheToggle.checked;
   saveSettings();
   applySettings();
@@ -176,12 +185,18 @@ async function reindex() {
   reindexBtn.disabled = true;
   reindexStatus.textContent = "Reindexing...";
   try {
-    const response = await fetch("/api/reindex", {method: "POST"});
+    const response = await fetch("/api/reindex", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({index_mode: settings.verbalized ? "verbalized" : "raw"}),
+    });
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.error || "reindex failed");
     }
-    reindexStatus.textContent = `Done (${data.nodes} nodes / ${data.walks} walks)`;
+    reindexStatus.textContent = data.empty
+      ? `Built (empty) (${data.nodes} nodes / ${data.walks} walks)`
+      : `Done (${data.nodes} nodes / ${data.walks} walks)`;
     setTimeout(() => {
       reindexStatus.textContent = "";
     }, 5000);
@@ -201,6 +216,7 @@ function getAskPayload(question, reCache) {
     min_node_score: settings.minScore,
     use_cache: settings.useCache,
     re_cache: reCache,
+    index_mode: settings.verbalized ? "verbalized" : "raw",
   };
 }
 
@@ -393,7 +409,9 @@ async function ask(question, bubble = null, reCache = false) {
     });
     const result = await response.json();
     if (!response.ok) {
-      const text = result.error || `Lỗi ${response.status}`;
+      const text = result.code === "empty_index"
+        ? `${result.error} Select the mode and click Reindex.`
+        : (result.error || `Lỗi ${response.status}`);
       if (bubble) {
         showBubbleError(bubble, text);
       } else {
@@ -461,6 +479,9 @@ topKNodesInput.addEventListener("input", updateSettingsFromUi);
 topKWalksInput.addEventListener("input", updateSettingsFromUi);
 maxContextInput.addEventListener("input", updateSettingsFromUi);
 minScoreInput.addEventListener("input", updateSettingsFromUi);
+if (verbalizedToggle) {
+  verbalizedToggle.addEventListener("change", updateSettingsFromUi);
+}
 useCacheToggle.addEventListener("change", updateSettingsFromUi);
 clearCacheBtn.addEventListener("click", clearCache);
 reindexBtn.addEventListener("click", reindex);
@@ -736,7 +757,7 @@ themeToggle.addEventListener("change", () => {
   }
 });
 
-applySettings();
 onHashChange();
+applySettings();
 checkHealth();
 setInterval(checkHealth, 5000);

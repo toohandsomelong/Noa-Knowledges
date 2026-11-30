@@ -1,6 +1,7 @@
 *.url
 *.md
 data/docs/*
+temp/*
 
 # Python
 __pycache__/
@@ -35,7 +36,7 @@ htmlcov/
 *.key
 
 # Generated project artifacts
-artifacts/
+artifacts/*
 data/processed/
 *.log
 

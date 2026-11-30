@@ -186,3 +186,51 @@ def test_build_index_cli(tmp_path):
     assert (index_dir / "nodes.faiss").exists()
     assert (index_dir / "walks.faiss").exists()
 
+
+def test_build_index_cli_raw_mode(tmp_path):
+    from kgrag.providers import OllamaEmbedder
+    from kgrag.verbalize import VerbalizationCache
+    from kgrag.walk_retrieve import main as cli_main
+    from kgrag.walks import save_walks
+
+    index_dir = tmp_path / "index"
+    raw_index_dir = tmp_path / "index-raw"
+    walks = [
+        _walk("w:a", "a", ["a"], ["raw template a"]),
+    ]
+    walks_path = tmp_path / "walks.jsonl"
+    save_walks(walks, walks_path)
+    cache = VerbalizationCache.load(tmp_path / "verb.jsonl")
+    cache.save()
+
+    class FakeEmbedderNoNetwork(FakeEmbedder):
+        pass
+
+    original_embedder = OllamaEmbedder
+    try:
+        import kgrag.walk_retrieve as wr
+
+        wr.OllamaEmbedder = FakeEmbedderNoNetwork
+        import sys
+
+        old_argv = sys.argv
+        sys.argv = [
+            "walk_retrieve.py",
+            "--build-index",
+            "--index-mode=raw",
+            f"--walks={walks_path}",
+            f"--verbalizations={tmp_path / 'verb.jsonl'}",
+            f"--index-dir={index_dir}",
+            f"--raw-index-dir={raw_index_dir}",
+        ]
+        cli_main()
+        sys.argv = old_argv
+    finally:
+        wr.OllamaEmbedder = original_embedder
+
+    assert (raw_index_dir / "walks.faiss").exists()
+    from kgrag.retrieval import load_index
+
+    raw_index = load_index(raw_index_dir)
+    assert raw_index.walk_texts == ["raw template a"]
+

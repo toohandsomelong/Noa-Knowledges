@@ -6,9 +6,11 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -23,7 +25,8 @@ from kgrag.providers import (
 from kgrag.walks import Walk, load_walks
 
 
-_VERBALIZATION_PROMPT_VERSION = "v4-header-content-5"
+DEFAULT_VERBALIZATIONS_PATH = Path("artifacts/kg/verbalizations.jsonl")
+DEFAULT_BACKUP_DIR = Path("artifacts/kg/backup")
 
 _EXAMPLE_INPUT = """1. (Điều 13 khoản 3 điểm c: Các điểm chữ I, X, R, M không tính vào điểm trung bình)
 2. (references) (Điều 9: Tổ chức đăng ký học tập)
@@ -102,7 +105,18 @@ class VerbalizationCache:
     def add(self, record: dict[str, Any]) -> None:
         self.records[record["signature"]] = record
 
-    def save(self) -> None:
+    def save(self, backup_dir: Path | None = None) -> None:
+        if backup_dir is not None and self.path.exists():
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+            target = backup_dir / f"{self.path.stem}-{stamp}{self.path.suffix}"
+            counter = 1
+            while target.exists():
+                target = backup_dir / (
+                    f"{self.path.stem}-{stamp}-{counter}{self.path.suffix}"
+                )
+                counter += 1
+            shutil.copy2(self.path, target)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("w", encoding="utf-8") as handle:
             for record in self.records.values():
@@ -110,15 +124,13 @@ class VerbalizationCache:
                 handle.write("\n")
 
 
-def _walk_signature(walk: Walk, model: str) -> str:
-    """Stable signature for cache lookup. Model is included so swaps don't reuse old text."""
+def _walk_signature(walk: Walk, model: str | None = None) -> str:
+    """Stable signature for cache lookup, based only on the walk content."""
     payload = {
         "nodes": list(walk.nodes),
         "relations": list(walk.relations),
         "node_labels": list(walk.node_labels),
         "node_texts": list(walk.node_texts),
-        "model": model,
-        "prompt_version": _VERBALIZATION_PROMPT_VERSION,
     }
     return hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -266,8 +278,6 @@ def _record_for_walk(
         "text": final_text,
         "content": content,
         "header": header,
-        "model": model,
-        "prompt_version": _VERBALIZATION_PROMPT_VERSION,
         "fidelity_ok": ok,
         "dropped_numbers": dropped,
         "added_numbers": added,
@@ -473,12 +483,12 @@ def verbalize_walks(
 def build_walk_verbalization_map(
     walks: list[Walk],
     cache: VerbalizationCache,
-    model: str = DEFAULT_CHAT_MODEL,
+    model: str | None = None,
 ) -> dict[str, str]:
     """Return {walk_id: verbalized_text} using the cache."""
     mapping: dict[str, str] = {}
     for walk in walks:
-        sig = _walk_signature(walk, model)
+        sig = _walk_signature(walk)
         record = cache.get(sig)
         if record is not None:
             mapping[walk.walk_id] = record["text"]
@@ -617,7 +627,7 @@ def main() -> None:
             args.chat_model = config.ollama_chat_model()
 
     walks = load_walks(args.walks)
-    cache_path = Path(args.out_dir) / "verbalizations.jsonl"
+    cache_path = DEFAULT_VERBALIZATIONS_PATH
     cache = VerbalizationCache.load(cache_path)
 
     chat = _build_chat(args)
@@ -632,7 +642,7 @@ def main() -> None:
         max_node_text_chars=args.max_node_text_chars,
         progress=True,
     )
-    cache.save()
+    cache.save(backup_dir=DEFAULT_BACKUP_DIR)
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
