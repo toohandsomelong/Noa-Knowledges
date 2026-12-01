@@ -52,9 +52,15 @@ class _FakeService:
         self.cleared += 1
         return 3
 
-    def reindex(self, index_mode="verbalized"):
+    def reindex(self, walk_type="bfs", index_mode="verbalized"):
         self.reindex_count += 1
-        return {"index_mode": index_mode, "nodes": 10, "walks": 20, "empty": False}
+        return {
+            "walk_type": walk_type,
+            "index_mode": index_mode,
+            "nodes": 10,
+            "walks": 20,
+            "empty": False,
+        }
 
     def stop(self):
         self.stopped = True
@@ -118,6 +124,7 @@ def test_ask_default_counts(client):
         "use_cache": None,
         "re_cache": False,
         "index_mode": "verbalized",
+        "walk_type": "bfs",
     }
 
 
@@ -133,6 +140,7 @@ def test_ask_override_counts(client):
             "use_cache": False,
             "re_cache": True,
             "index_mode": "raw",
+            "walk_type": "random",
         },
     )
     assert response.status_code == 200
@@ -144,6 +152,7 @@ def test_ask_override_counts(client):
         "use_cache": False,
         "re_cache": True,
         "index_mode": "raw",
+        "walk_type": "random",
     }
 
 
@@ -170,21 +179,23 @@ def test_ask_invalid_context_and_score(client):
 
 
 def test_ask_empty_index_returns_409():
-    class _EmptyRawService(_FakeService):
+    class _EmptyRandomRawService(_FakeService):
         def ask(self, question, **kwargs):
-            if kwargs.get("index_mode") == "raw":
-                raise EmptyIndexError("raw")
+            if kwargs.get("index_mode") == "raw" and kwargs.get("walk_type") == "random":
+                raise EmptyIndexError("random", "raw")
             return super().ask(question, **kwargs)
 
-    service = _EmptyRawService()
+    service = _EmptyRandomRawService()
     app = create_app(service)
     with TestClient(app) as test_client:
         response = test_client.post(
-            "/api/ask", json={"question": "Hello?", "index_mode": "raw"}
+            "/api/ask",
+            json={"question": "Hello?", "index_mode": "raw", "walk_type": "random"},
         )
     assert response.status_code == 409
     data = response.json()
     assert data["code"] == "empty_index"
+    assert data["walk_type"] == "random"
     assert data["index_mode"] == "raw"
     assert service.stopped
 
@@ -201,6 +212,7 @@ def test_reindex_endpoint(client):
     assert response.status_code == 200
     assert response.json() == {
         "ok": True,
+        "walk_type": "bfs",
         "index_mode": "verbalized",
         "nodes": 10,
         "walks": 20,
@@ -210,10 +222,13 @@ def test_reindex_endpoint(client):
 
 
 def test_reindex_endpoint_raw_mode(client):
-    response = client.post("/api/reindex", json={"index_mode": "raw"})
+    response = client.post(
+        "/api/reindex", json={"walk_type": "random", "index_mode": "raw"}
+    )
     assert response.status_code == 200
     data = response.json()
     assert data["ok"] is True
+    assert data["walk_type"] == "random"
     assert data["index_mode"] == "raw"
 
 
@@ -251,11 +266,13 @@ def test_service_reindex(tmp_path):
 
     result = service.reindex()
 
+    assert result["walk_type"] == "bfs"
     assert result["index_mode"] == "verbalized"
     assert result["empty"] is False
     assert result["nodes"] == 2
     assert result["walks"] >= 2
     assert "regulation:dieu-1" in service.index.node_ids
+    assert ("bfs", "verbalized") in service.indexes
     assert (tmp_path / "walks.jsonl").exists()
     assert (tmp_path / "index" / "nodes.faiss").exists()
 
@@ -304,6 +321,54 @@ def test_service_reindex_raw_mode(tmp_path):
     for walk in service.walk_lookup.values():
         assert walk_texts_by_id[walk.walk_id] == walk.template_text
     assert (tmp_path / "index-raw" / "nodes.faiss").exists()
+
+
+def test_service_reindex_random_mode(tmp_path):
+    import networkx as nx
+
+    from kgrag.kg import save_graph
+    from kgrag.providers import FakeChat, FakeEmbedder
+    from kgrag.web.service import QAService
+
+    graph = nx.MultiDiGraph()
+    graph.add_node("regulation", level="document", parent_id="", title="QC", text="Quy chế")
+    graph.add_node(
+        "regulation:dieu-1",
+        level="article",
+        parent_id="regulation",
+        title="Điều 1",
+        text="Điều 1 text",
+    )
+    graph.add_edge("regulation", "regulation:dieu-1", relation="contains")
+
+    graph_path = tmp_path / "structural_graph.graphml"
+    save_graph(graph, graph_path)
+
+    service = QAService(
+        index_dir=tmp_path / "index",
+        random_index_dir=tmp_path / "index-random",
+        random_raw_index_dir=tmp_path / "index-random-raw",
+        chat=FakeChat(),
+        embedder=FakeEmbedder(),
+        cache=None,
+        manager=None,
+        graph_path=graph_path,
+        walks_path=tmp_path / "walks.jsonl",
+        random_walks_path=tmp_path / "walks-random.jsonl",
+        verbalizations_path=tmp_path / "verbalizations.jsonl",
+    )
+
+    result = service.reindex(walk_type="random")
+
+    assert result["walk_type"] == "random"
+    assert result["index_mode"] == "verbalized"
+    assert result["empty"] is False
+    assert ("random", "verbalized") in service.indexes
+    random_index = service.indexes[("random", "verbalized")]
+    assert all(walk_id.startswith("random:") for walk_id in random_index.walk_ids)
+    assert service.walk_lookups["random"]
+    assert (tmp_path / "walks-random.jsonl").exists()
+    assert (tmp_path / "index-random" / "nodes.faiss").exists()
 
 
 def test_service_clear_cache(tmp_path):

@@ -234,3 +234,49 @@ def test_build_index_cli_raw_mode(tmp_path):
     raw_index = load_index(raw_index_dir)
     assert raw_index.walk_texts == ["raw template a"]
 
+
+def test_build_index_cli_random_walk_type(tmp_path):
+    from kgrag.providers import OllamaEmbedder
+    from kgrag.verbalize import VerbalizationCache
+    from kgrag.walk_retrieve import main as cli_main
+    from kgrag.walks import save_walks
+
+    random_index_dir = tmp_path / "index-random"
+    walks = [
+        _walk("random:a:0", "a", ["a"], ["random template a"]),
+    ]
+    walks_path = tmp_path / "walks-random.jsonl"
+    save_walks(walks, walks_path)
+    VerbalizationCache.load(tmp_path / "verb.jsonl").save()
+
+    class FakeEmbedderNoNetwork(FakeEmbedder):
+        pass
+
+    original_embedder = OllamaEmbedder
+    try:
+        import kgrag.walk_retrieve as wr
+
+        wr.OllamaEmbedder = FakeEmbedderNoNetwork
+        import sys
+
+        old_argv = sys.argv
+        sys.argv = [
+            "walk_retrieve.py",
+            "--build-index",
+            "--walk-type=random",
+            "--index-mode=verbalized",
+            f"--walks={walks_path}",
+            f"--random-index-dir={random_index_dir}",
+            f"--verbalizations={tmp_path / 'verb.jsonl'}",
+        ]
+        cli_main()
+        sys.argv = old_argv
+    finally:
+        wr.OllamaEmbedder = original_embedder
+
+    from kgrag.retrieval import load_index
+
+    assert (random_index_dir / "walks.faiss").exists()
+    random_index = load_index(random_index_dir)
+    assert random_index.walk_texts == ["random template a"]
+

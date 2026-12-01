@@ -25,7 +25,16 @@ from kgrag.verbalize import (
     VerbalizationCache,
     build_walk_verbalization_map,
 )
-from kgrag.walk_retrieve import answer_question
+from kgrag.walk_retrieve import (
+    DEFAULT_INDEX_DIR,
+    DEFAULT_RANDOM_INDEX_DIR,
+    DEFAULT_RANDOM_RAW_INDEX_DIR,
+    DEFAULT_RANDOM_WALKS_PATH,
+    DEFAULT_RAW_INDEX_DIR,
+    DEFAULT_WALKS_PATH,
+    answer_question,
+    cache_key_for,
+)
 from kgrag.walks import Walk, generate_walks, load_walks, save_walks
 
 from kgrag.web.ollama_control import ManagedModel, OllamaModelManager
@@ -34,17 +43,18 @@ logger = logging.getLogger("kgrag.web")
 
 
 class EmptyIndexError(ValueError):
-    """Raised when the selected index mode has no walks."""
+    """Raised when the selected walk type / index mode combo has no walks."""
 
-    def __init__(self, index_mode: str):
+    def __init__(self, walk_type: str, index_mode: str):
+        self.walk_type = walk_type
         self.index_mode = index_mode
-        super().__init__(f"Index for mode '{index_mode}' is empty; rebuild it first.")
+        super().__init__(
+            f"Index for walk type '{walk_type}' / mode '{index_mode}' is empty; "
+            "rebuild it first."
+        )
 
 
-DEFAULT_INDEX_DIR = "artifacts/kg/index"
-DEFAULT_RAW_INDEX_DIR = "artifacts/kg/index-raw"
 DEFAULT_CACHE_PATH = "artifacts/kg/answers_cache.jsonl"
-DEFAULT_WALKS_PATH = "artifacts/kg/walks.jsonl"
 DEFAULT_GRAPH_PATH = "artifacts/kg/structural_graph.graphml"
 DEFAULT_TOP_K_NODES = 5
 DEFAULT_TOP_K_WALKS_PER_NODE = 5
@@ -60,15 +70,43 @@ class QAService:
     embedder: Embedder
     cache: AnswerCache | None
     manager: OllamaModelManager | None
-    index: Index | None = None
-    raw_index: Index | None = None
-    walk_lookup: dict[str, Walk] | None = None
+    indexes: dict[tuple[str, str], Index] = field(default_factory=dict)
+    walk_lookups: dict[str, dict[str, Walk]] = field(default_factory=dict)
     graph: nx.MultiDiGraph | None = None
     graph_path: str | Path = DEFAULT_GRAPH_PATH
     walks_path: str | Path = DEFAULT_WALKS_PATH
+    random_walks_path: str | Path = DEFAULT_RANDOM_WALKS_PATH
     verbalizations_path: str | Path = DEFAULT_VERBALIZATIONS_PATH
     raw_index_dir: str | Path = DEFAULT_RAW_INDEX_DIR
+    random_index_dir: str | Path = DEFAULT_RANDOM_INDEX_DIR
+    random_raw_index_dir: str | Path = DEFAULT_RANDOM_RAW_INDEX_DIR
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    @property
+    def index(self) -> Index | None:
+        return self.indexes.get(("bfs", "verbalized"))
+
+    @property
+    def raw_index(self) -> Index | None:
+        return self.indexes.get(("bfs", "raw"))
+
+    @property
+    def walk_lookup(self) -> dict[str, Walk] | None:
+        return self.walk_lookups.get("bfs")
+
+    def _index_dir_for(self, walk_type: str, index_mode: str) -> Path:
+        if walk_type == "random":
+            return Path(
+                self.random_raw_index_dir
+                if index_mode == "raw"
+                else self.random_index_dir
+            )
+        return Path(self.raw_index_dir if index_mode == "raw" else self.index_dir)
+
+    def _walks_path_for(self, walk_type: str) -> Path:
+        return Path(
+            self.random_walks_path if walk_type == "random" else self.walks_path
+        )
 
     @classmethod
     def from_env(
@@ -76,8 +114,11 @@ class QAService:
         *,
         index_dir: str | Path = DEFAULT_INDEX_DIR,
         raw_index_dir: str | Path = DEFAULT_RAW_INDEX_DIR,
+        random_index_dir: str | Path = DEFAULT_RANDOM_INDEX_DIR,
+        random_raw_index_dir: str | Path = DEFAULT_RANDOM_RAW_INDEX_DIR,
         cache_path: str | Path = DEFAULT_CACHE_PATH,
         walks_path: str | Path = DEFAULT_WALKS_PATH,
+        random_walks_path: str | Path = DEFAULT_RANDOM_WALKS_PATH,
         graph_path: str | Path = DEFAULT_GRAPH_PATH,
         verbalizations_path: str | Path = DEFAULT_VERBALIZATIONS_PATH,
         manage_models: bool = True,
@@ -111,40 +152,53 @@ class QAService:
             len(index.walk_ids),
         )
 
-        raw_index_dir = raw_index_dir or DEFAULT_RAW_INDEX_DIR
-        raw_index_path = Path(raw_index_dir)
-        if raw_index_path.exists():
+        indexes: dict[tuple[str, str], Index] = {("bfs", "verbalized"): index}
+        other_combos = {
+            ("bfs", "raw"): raw_index_dir,
+            ("random", "verbalized"): random_index_dir,
+            ("random", "raw"): random_raw_index_dir,
+        }
+        for combo, combo_dir in other_combos.items():
+            combo_path = Path(combo_dir)
+            if not combo_path.exists():
+                logger.info("index for %s not found at %s", combo, combo_path)
+                continue
             try:
-                logger.info("loading raw index from %s", raw_index_dir)
-                raw_index = load_index(raw_index_path)
-                logger.info(
-                    "raw index loaded nodes=%d walks=%d",
-                    len(raw_index.node_ids),
-                    len(raw_index.walk_ids),
-                )
+                loaded = load_index(combo_path)
             except (FileNotFoundError, RuntimeError) as exc:
-                logger.warning("raw index at %s could not be loaded: %s", raw_index_dir, exc)
-                raw_index = None
-        else:
-            logger.warning("raw index not found at %s", raw_index_dir)
-            raw_index = None
+                logger.warning(
+                    "index %s at %s could not be loaded: %s", combo, combo_path, exc
+                )
+                continue
+            indexes[combo] = loaded
+            logger.info(
+                "index %s loaded nodes=%d walks=%d",
+                combo,
+                len(loaded.node_ids),
+                len(loaded.walk_ids),
+            )
 
-        walk_lookup = _load_walk_lookup(walks_path)
+        walk_lookups = {"bfs": _load_walk_lookup(walks_path)}
+        walk_lookups["random"] = _load_walk_lookup(
+            random_walks_path, missing_ok=True
+        )
         graph = _load_graph(graph_path)
 
         return cls(
             index_dir=index_dir,
             raw_index_dir=raw_index_dir,
+            random_index_dir=random_index_dir,
+            random_raw_index_dir=random_raw_index_dir,
             chat=chat,
             embedder=embedder,
             cache=cache,
             manager=manager,
-            index=index,
-            raw_index=raw_index,
-            walk_lookup=walk_lookup,
+            indexes=indexes,
+            walk_lookups=walk_lookups,
             graph=graph,
             graph_path=graph_path,
             walks_path=walks_path,
+            random_walks_path=random_walks_path,
             verbalizations_path=verbalizations_path,
         )
 
@@ -159,6 +213,7 @@ class QAService:
         use_cache: bool | None = None,
         re_cache: bool = False,
         index_mode: str = "verbalized",
+        walk_type: str = "bfs",
     ) -> dict[str, Any]:
         question = question.strip()
         if not question:
@@ -178,17 +233,18 @@ class QAService:
         min_score = DEFAULT_MIN_NODE_SCORE if min_node_score is None else min_node_score
 
         cache = self.cache if use_cache is not False else None
-        cached = cache is not None and not re_cache and question in cache.records
+        cache_key = cache_key_for(walk_type, index_mode, question)
+        cached = cache is not None and not re_cache and cache_key in cache.records
         with self.lock:
-            index = self.raw_index if index_mode == "raw" else self.index
-            walk_lookup = self.walk_lookup
+            index = self.indexes.get((walk_type, index_mode))
+            walk_lookup = self.walk_lookups.get(walk_type) or {}
             graph = self.graph
         if index_is_empty(index):
-            raise EmptyIndexError(index_mode)
+            raise EmptyIndexError(walk_type, index_mode)
         start = time.perf_counter()
         result = answer_question(
             question,
-            self.index_dir,
+            self._index_dir_for(walk_type, index_mode),
             self.embedder,
             self.chat,
             top_k_nodes=k_nodes,
@@ -197,9 +253,11 @@ class QAService:
             min_node_score=min_score,
             cache=cache,
             re_cache=re_cache,
+            cache_key=cache_key,
             index=index,
             walk_lookup=walk_lookup,
             index_mode=index_mode,
+            walk_type=walk_type,
         )
         if "trace" not in result and index is not None:
             result["trace"] = _trace_from_cached(result, index, walk_lookup, max_ctx)
@@ -236,7 +294,14 @@ class QAService:
         self.cache.path.unlink(missing_ok=True)
         return count
 
-    def reindex(self, index_mode: str = "verbalized") -> dict[str, Any]:
+    def reindex(
+        self, walk_type: str = "bfs", index_mode: str = "verbalized"
+    ) -> dict[str, Any]:
+        if walk_type not in {"bfs", "random"}:
+            raise ValueError(f"unknown walk type: {walk_type!r}")
+        if index_mode not in {"verbalized", "raw"}:
+            raise ValueError(f"unknown index mode: {index_mode!r}")
+
         graph_path = Path(self.graph_path)
         if not graph_path.exists():
             raise FileNotFoundError(f"structural graph not found at {graph_path}")
@@ -245,27 +310,25 @@ class QAService:
             graph = _load_graph(graph_path)
             if graph is None:
                 raise FileNotFoundError(f"structural graph not found at {graph_path}")
-            walks = generate_walks(graph)
-            save_walks(walks, self.walks_path)
+            walks = generate_walks(graph, strategy=walk_type)
+            walks_path = self._walks_path_for(walk_type)
+            save_walks(walks, walks_path)
 
             if index_mode == "raw":
                 verbalization_map: dict[str, str] = {}
-                out_dir = self.raw_index_dir
             else:
                 verbalization_map = build_walk_verbalization_map(
                     walks, VerbalizationCache.load(Path(self.verbalizations_path))
                 )
-                out_dir = self.index_dir
+            out_dir = self._index_dir_for(walk_type, index_mode)
             index = build_index(walks, verbalization_map, self.embedder, out_dir)
 
             self.graph = graph
-            self.walk_lookup = {walk.walk_id: walk for walk in walks}
-            if index_mode == "raw":
-                self.raw_index = index
-            else:
-                self.index = index
+            self.walk_lookups[walk_type] = {walk.walk_id: walk for walk in walks}
+            self.indexes[(walk_type, index_mode)] = index
 
         return {
+            "walk_type": walk_type,
             "index_mode": index_mode,
             "nodes": len(index.node_ids),
             "walks": len(index.walk_ids),
@@ -283,10 +346,17 @@ def _truncate(text: str, max_len: int) -> str:
     return text[: max_len - 3] + "..."
 
 
-def _load_walk_lookup(path: str | Path) -> dict[str, Walk]:
+def _load_walk_lookup(
+    path: str | Path, *, missing_ok: bool = False
+) -> dict[str, Walk]:
     path = Path(path)
     if not path.exists():
-        logger.warning("walks file not found at %s; graph view will lack walk paths", path)
+        if missing_ok:
+            logger.info("walks file not found at %s", path)
+        else:
+            logger.warning(
+                "walks file not found at %s; graph view will lack walk paths", path
+            )
         return {}
     walks = load_walks(path)
     logger.info("loaded %d walks for graph view", len(walks))

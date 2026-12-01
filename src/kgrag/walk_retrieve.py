@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import networkx as nx
+
 from kgrag.answer_cache import AnswerCache
 from kgrag.providers import DEFAULT_CHAT_MODEL, DEFAULT_EMBED_MODEL, DEFAULT_OLLAMA_URL, ChatModel, Embedder, OllamaChat, OllamaEmbedder
 from kgrag.retrieval import Index, build_index, index_is_empty, load_index, retrieve
@@ -15,10 +17,26 @@ from kgrag.verbalize import (
     VerbalizationCache,
     build_walk_verbalization_map,
 )
-from kgrag.walks import Walk, load_walks
+from kgrag.walks import Walk, generate_walks, load_walks, save_walks
 
+
+DEFAULT_WALKS_PATH = Path("artifacts/kg/walks.jsonl")
+DEFAULT_RANDOM_WALKS_PATH = Path("artifacts/kg/walks-random.jsonl")
+DEFAULT_INDEX_DIR = Path("artifacts/kg/index")
+DEFAULT_RAW_INDEX_DIR = Path("artifacts/kg/index-raw")
+DEFAULT_RANDOM_INDEX_DIR = Path("artifacts/kg/index-random")
+DEFAULT_RANDOM_RAW_INDEX_DIR = Path("artifacts/kg/index-random-raw")
+DEFAULT_GRAPH_PATH = Path("artifacts/kg/structural_graph.graphml")
+
+WALK_TYPES = ("bfs", "random")
+INDEX_MODES = ("verbalized", "raw")
 
 _NODE_TEXT_PREVIEW_CHARS = 600
+
+
+def cache_key_for(walk_type: str, index_mode: str, question: str) -> str:
+    """Namespace cached answers so combos never return each other's answers."""
+    return f"{walk_type}:{index_mode}::{question}"
 
 
 DEFAULT_ABSTAIN_TEXT = "Tôi không biết câu trả lời"
@@ -43,9 +61,10 @@ def _answer(
     chat: ChatModel,
     abstain_text: str,
     index_mode: str = "verbalized",
+    walk_type: str = "bfs",
 ) -> str:
     messages = _build_prompt(question, context, abstain_text)
-    print(f"index_mode={index_mode}", messages)
+    print(f"walk_type={walk_type} index_mode={index_mode}", messages)
     return chat.chat(messages, temperature=0.0, num_predict=512, seed=42)
 
 
@@ -102,13 +121,16 @@ def answer_question(
     abstain_text: str = DEFAULT_ABSTAIN_TEXT,
     cache: AnswerCache | None = None,
     re_cache: bool = False,
+    cache_key: str | None = None,
     index: Index | None = None,
     walk_lookup: dict[str, Walk] | None = None,
     index_mode: str = "verbalized",
+    walk_type: str = "bfs",
 ) -> dict[str, Any]:
     """Answer a single question using Walk&Retrieve."""
+    key = cache_key or question
     if cache is not None and not re_cache:
-        cached = cache.get(question)
+        cached = cache.get(key)
         if cached is not None:
             return cached
 
@@ -140,7 +162,7 @@ def answer_question(
             "trace": trace,
         }
     else:
-        answer = _answer(question, result["context"], chat, abstain_text, index_mode)
+        answer = _answer(question, result["context"], chat, abstain_text, index_mode, walk_type)
         abstained = answer.strip() == abstain_text.strip()
         answer_result = {
             "question": question,
@@ -158,7 +180,7 @@ def answer_question(
         }
 
     if cache is not None:
-        cache.add(answer_result)
+        cache.add(answer_result, key=key)
     return answer_result
 
 
@@ -200,14 +222,40 @@ def _parse_args() -> argparse.Namespace:
         help="Recompute answers and append them to the cache",
     )
     parser.add_argument(
+        "--walk-type",
+        choices=list(WALK_TYPES),
+        default="bfs",
+        help="Which walk type to generate, build, or query",
+    )
+    parser.add_argument(
         "--index-dir",
-        default="artifacts/kg/index",
-        help="Directory containing the FAISS index",
+        default=None,
+        help="Directory for the verbalized FAISS index (default depends on --walk-type)",
+    )
+    parser.add_argument(
+        "--raw-index-dir",
+        default=None,
+        help="Directory for the raw FAISS index (default depends on --walk-type)",
+    )
+    parser.add_argument(
+        "--random-index-dir",
+        default=str(DEFAULT_RANDOM_INDEX_DIR),
+        help="Default verbalized index dir for random walks",
+    )
+    parser.add_argument(
+        "--random-raw-index-dir",
+        default=str(DEFAULT_RANDOM_RAW_INDEX_DIR),
+        help="Default raw index dir for random walks",
     )
     parser.add_argument(
         "--walks",
-        default="artifacts/kg/walks.jsonl",
-        help="Path to walks.jsonl",
+        default=None,
+        help="Path to walks JSONL (default depends on --walk-type)",
+    )
+    parser.add_argument(
+        "--random-walks-path",
+        default=str(DEFAULT_RANDOM_WALKS_PATH),
+        help="Default walks JSONL for random walks",
     )
     parser.add_argument(
         "--verbalizations",
@@ -215,15 +263,20 @@ def _parse_args() -> argparse.Namespace:
         help="Path to verbalizations cache",
     )
     parser.add_argument(
-        "--raw-index-dir",
-        default="artifacts/kg/index-raw",
-        help="Directory for the raw (non-verbalized) FAISS index",
-    )
-    parser.add_argument(
         "--index-mode",
-        choices=["verbalized", "raw"],
+        choices=list(INDEX_MODES),
         default="verbalized",
         help="Which index mode to build or query",
+    )
+    parser.add_argument(
+        "--build-walks",
+        action="store_true",
+        help="Generate walks for --walk-type from the graph and save them",
+    )
+    parser.add_argument(
+        "--graph",
+        default=str(DEFAULT_GRAPH_PATH),
+        help="Structural graph used by --build-walks",
     )
     parser.add_argument(
         "--top-k-nodes",
@@ -274,6 +327,24 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = _parse_args()
+    walk_type = args.walk_type
+
+    if walk_type == "random":
+        walks_path = Path(args.walks) if args.walks else Path(args.random_walks_path)
+        index_dir = (
+            Path(args.index_dir) if args.index_dir else Path(args.random_index_dir)
+        )
+        raw_index_dir = (
+            Path(args.raw_index_dir)
+            if args.raw_index_dir
+            else Path(args.random_raw_index_dir)
+        )
+    else:
+        walks_path = Path(args.walks) if args.walks else Path(DEFAULT_WALKS_PATH)
+        index_dir = Path(args.index_dir) if args.index_dir else Path(DEFAULT_INDEX_DIR)
+        raw_index_dir = (
+            Path(args.raw_index_dir) if args.raw_index_dir else Path(DEFAULT_RAW_INDEX_DIR)
+        )
 
     embedder = OllamaEmbedder(
         model=args.embed_model,
@@ -284,9 +355,29 @@ def main() -> None:
         base_url=args.ollama_url,
     )
 
+    if args.build_walks:
+        graph = nx.read_graphml(Path(args.graph))
+        if not isinstance(graph, nx.MultiDiGraph):
+            graph = nx.MultiDiGraph(graph)
+        walks = generate_walks(graph, strategy=walk_type)
+        save_walks(walks, walks_path)
+        print(
+            json.dumps(
+                {
+                    "walk_type": walk_type,
+                    "walks_path": str(walks_path),
+                    "walks": len(walks),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        if not args.build_index:
+            return
+
     if args.build_index:
-        walks = load_walks(args.walks)
-        out_dir = args.index_dir if args.index_mode == "verbalized" else args.raw_index_dir
+        walks = load_walks(walks_path)
+        out_dir = raw_index_dir if args.index_mode == "raw" else index_dir
         if args.index_mode == "verbalized":
             cache = VerbalizationCache.load(Path(args.verbalizations))
             verbalization_map = build_walk_verbalization_map(walks, cache)
@@ -302,7 +393,9 @@ def main() -> None:
         print(
             json.dumps(
                 {
+                    "walk_type": walk_type,
                     "index_mode": args.index_mode,
+                    "index_dir": str(out_dir),
                     "nodes": len(index.node_ids),
                     "walks": len(index.walk_ids),
                     "dim": index.metadata["dim"],
@@ -334,18 +427,20 @@ def main() -> None:
     if not questions:
         raise SystemExit("Provide --question or --questions-file")
 
-    index_dir = args.raw_index_dir if args.index_mode == "raw" else args.index_dir
+    index_dir = raw_index_dir if args.index_mode == "raw" else index_dir
     try:
         index = load_index(index_dir)
     except FileNotFoundError:
         raise SystemExit(
-            f"[note] No index for mode '{args.index_mode}' at {index_dir}. "
-            f"Build it first: --build-index --index-mode {args.index_mode}"
+            f"[note] No index for walk type '{walk_type}' / mode '{args.index_mode}' "
+            f"at {index_dir}. Build it first: --build-index --walk-type {walk_type} "
+            f"--index-mode {args.index_mode}"
         )
     if index_is_empty(index):
         raise SystemExit(
-            f"[note] Index for mode '{args.index_mode}' at {index_dir} is empty. "
-            f"Rebuild it: --build-index --index-mode {args.index_mode}"
+            f"[note] Index for walk type '{walk_type}' / mode '{args.index_mode}' "
+            f"at {index_dir} is empty. Rebuild it: --build-index --walk-type "
+            f"{walk_type} --index-mode {args.index_mode}"
         )
 
     out_path = Path(args.out)
@@ -363,8 +458,10 @@ def main() -> None:
                 abstain_text=args.abstain_text,
                 cache=cache,
                 re_cache=args.re_cache,
+                cache_key=cache_key_for(walk_type, args.index_mode, question),
                 index=index,
                 index_mode=args.index_mode,
+                walk_type=walk_type,
             )
             handle.write(json.dumps(result, ensure_ascii=False))
             handle.write("\n")

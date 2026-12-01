@@ -32,10 +32,12 @@ class AskRequest(BaseModel):
     use_cache: bool | None = None
     re_cache: bool = False
     index_mode: Literal["verbalized", "raw"] | None = None
+    walk_type: Literal["bfs", "random"] | None = None
 
 
 class ReindexRequest(BaseModel):
     index_mode: Literal["verbalized", "raw"] = "verbalized"
+    walk_type: Literal["bfs", "random"] = "bfs"
 
 
 def _port_is_free(port: int) -> bool:
@@ -91,12 +93,14 @@ def create_app(service: QAService) -> FastAPI:
                 use_cache=req.use_cache,
                 re_cache=req.re_cache,
                 index_mode=req.index_mode or "verbalized",
+                walk_type=req.walk_type or "bfs",
             )
         except EmptyIndexError as exc:
             return JSONResponse(
                 {
                     "error": str(exc),
                     "code": "empty_index",
+                    "walk_type": exc.walk_type,
                     "index_mode": exc.index_mode,
                 },
                 status_code=409,
@@ -114,11 +118,14 @@ def create_app(service: QAService) -> FastAPI:
     @app.post("/api/reindex")
     def reindex(req: ReindexRequest) -> JSONResponse:
         try:
-            result = service.reindex(index_mode=req.index_mode)
+            result = service.reindex(
+                walk_type=req.walk_type, index_mode=req.index_mode
+            )
         except FileNotFoundError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
         logger.info(
-            "reindex complete mode=%s nodes=%s walks=%s",
+            "reindex complete walk_type=%s mode=%s nodes=%s walks=%s",
+            result.get("walk_type"),
             result.get("index_mode"),
             result.get("nodes"),
             result.get("walks"),

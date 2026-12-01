@@ -195,7 +195,7 @@
           </div>
           <label class="row-plate">
             <span class="row-copy">
-              <span class="row-label">Source nodes</span>
+              <span class="row-label">Top-k Nodes</span>
               <span class="row-desc">Top knowledge nodes</span>
             </span>
             <span class="row-control">
@@ -208,7 +208,7 @@
           </label>
           <label class="row-plate">
             <span class="row-copy">
-              <span class="row-label">Walks per node</span>
+              <span class="row-label">Top-k Walks</span>
               <span class="row-desc">Context walks under each node</span>
             </span>
             <span class="row-control">
@@ -243,6 +243,18 @@
                 <span class="range-ticks"></span>
               </span>
               <span class="value-chip" id="min-score-value">Off</span>
+            </span>
+          </label>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Walk type</span>
+              <span class="row-desc">BFS = structured paths; Random = stochastic walks</span>
+            </span>
+            <span class="row-control">
+              <select id="walk-type" class="select">
+                <option value="bfs">BFS</option>
+                <option value="random">Random</option>
+              </select>
             </span>
           </label>
           <label class="row-plate">

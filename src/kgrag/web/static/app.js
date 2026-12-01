@@ -11,6 +11,7 @@ const DEFAULT_SETTINGS = {
   minScore: 0,
   useCache: true,
   verbalized: true,
+  walkType: "bfs",
 };
 
 const FONT_SIZE_PX = {
@@ -52,6 +53,7 @@ const topKWalksValue = document.getElementById("top-k-walks-value");
 const maxContextValue = document.getElementById("max-context-value");
 const minScoreValue = document.getElementById("min-score-value");
 const verbalizedToggle = document.getElementById("verbalized-toggle");
+const walkTypeSelect = document.getElementById("walk-type");
 const useCacheToggle = document.getElementById("use-cache-toggle");
 
 const clearCacheBtn = document.getElementById("clear-cache");
@@ -120,6 +122,9 @@ function applySettings() {
   if (verbalizedToggle) {
     verbalizedToggle.checked = settings.verbalized;
   }
+  if (walkTypeSelect) {
+    walkTypeSelect.value = settings.walkType;
+  }
   useCacheToggle.checked = settings.useCache;
   topKNodesValue.textContent = String(settings.topKNodes);
   topKWalksValue.textContent = String(settings.topKWalks);
@@ -143,6 +148,9 @@ function updateSettingsFromUi() {
   settings.minScore = parseFloat(minScoreInput.value);
   if (verbalizedToggle) {
     settings.verbalized = verbalizedToggle.checked;
+  }
+  if (walkTypeSelect) {
+    settings.walkType = walkTypeSelect.value;
   }
   settings.useCache = useCacheToggle.checked;
   saveSettings();
@@ -188,15 +196,19 @@ async function reindex() {
     const response = await fetch("/api/reindex", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({index_mode: settings.verbalized ? "verbalized" : "raw"}),
+      body: JSON.stringify({
+        walk_type: settings.walkType,
+        index_mode: settings.verbalized ? "verbalized" : "raw",
+      }),
     });
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.error || "reindex failed");
     }
+    const combo = `${data.walk_type} / ${data.index_mode}`;
     reindexStatus.textContent = data.empty
-      ? `Built (empty) (${data.nodes} nodes / ${data.walks} walks)`
-      : `Done (${data.nodes} nodes / ${data.walks} walks)`;
+      ? `Built (empty) ${combo} (${data.nodes} nodes / ${data.walks} walks)`
+      : `Done ${combo} (${data.nodes} nodes / ${data.walks} walks)`;
     setTimeout(() => {
       reindexStatus.textContent = "";
     }, 5000);
@@ -217,6 +229,7 @@ function getAskPayload(question, reCache) {
     use_cache: settings.useCache,
     re_cache: reCache,
     index_mode: settings.verbalized ? "verbalized" : "raw",
+    walk_type: settings.walkType,
   };
 }
 
@@ -481,6 +494,9 @@ maxContextInput.addEventListener("input", updateSettingsFromUi);
 minScoreInput.addEventListener("input", updateSettingsFromUi);
 if (verbalizedToggle) {
   verbalizedToggle.addEventListener("change", updateSettingsFromUi);
+}
+if (walkTypeSelect) {
+  walkTypeSelect.addEventListener("change", updateSettingsFromUi);
 }
 useCacheToggle.addEventListener("change", updateSettingsFromUi);
 clearCacheBtn.addEventListener("click", clearCache);

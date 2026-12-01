@@ -142,6 +142,21 @@ def test_last_record_wins(tmp_path):
     assert AnswerCache.load(path).get("q")["answer"] == "new"
 
 
+def test_cache_keys_are_namespaced(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    cache = AnswerCache.load(path)
+    cache.add({"question": "q", "answer": "bfs"}, key="bfs:verbalized::q")
+    cache.add({"question": "q", "answer": "random"}, key="random:raw::q")
+
+    assert cache.get("bfs:verbalized::q")["answer"] == "bfs"
+    assert cache.get("random:raw::q")["answer"] == "random"
+    assert cache.get("q") is None
+
+    reloaded = AnswerCache.load(path)
+    assert reloaded.get("bfs:verbalized::q")["answer"] == "bfs"
+    assert reloaded.get("random:raw::q")["answer"] == "random"
+
+
 def _write_questions(path: Path, question: str) -> None:
     with path.open("w", encoding="utf-8") as handle:
         handle.write(json.dumps({"question": question}, ensure_ascii=False))

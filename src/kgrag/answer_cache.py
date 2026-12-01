@@ -33,18 +33,23 @@ class AnswerCache:
                             stacklevel=2,
                         )
                         continue
-                    question = record.get("question")
-                    if question:
-                        cache.records[question] = record
+                    key = record.get("cache_key") or record.get("question")
+                    if key:
+                        cache.records[key] = record
         return cache
 
-    def get(self, question: str) -> dict[str, Any] | None:
-        return self.records.get(question)
+    def get(self, key: str) -> dict[str, Any] | None:
+        return self.records.get(key)
 
-    def add(self, result: dict[str, Any]) -> None:
-        self.records[result["question"]] = result
+    def add(self, result: dict[str, Any], key: str | None = None) -> None:
+        resolved_key: str = key or result["question"]
+        record = result
+        if resolved_key != result.get("question"):
+            record = dict(result)
+            record["cache_key"] = resolved_key
+        self.records[resolved_key] = record
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(result, ensure_ascii=False))
+            handle.write(json.dumps(record, ensure_ascii=False))
             handle.write("\n")
             handle.flush()
