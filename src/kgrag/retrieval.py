@@ -25,8 +25,8 @@ class Index:
     walk_start_nodes: list[str]
     node_texts: list[str]
     walk_texts: list[str]
-    node_index: faiss.IndexFlatIP
-    walk_index: faiss.IndexFlatIP
+    node_index: faiss.Index
+    walk_index: faiss.Index
     node_vectors: np.ndarray
     walk_vectors: np.ndarray
     metadata: dict[str, Any]
@@ -65,9 +65,7 @@ def build_index(
 
     walk_ids = [w.walk_id for w in walks]
     walk_start_nodes = [w.start_node for w in walks]
-    walk_texts = [
-        verbalization_map.get(w.walk_id, w.template_text) for w in walks
-    ]
+    walk_texts = [verbalization_map.get(w.walk_id, w.template_text) for w in walks]
 
     node_vectors = l2_normalize(
         embed_batch(node_texts, embedder, batch_size=embed_batch_size)
@@ -194,9 +192,7 @@ def retrieve(
     min_node_score: float = 0.0,
 ) -> dict[str, Any]:
     """Retrieve top nodes and their walks, assemble context."""
-    query_vector = l2_normalize(
-        np.asarray(embedder.embed([query]), dtype=np.float32)
-    )
+    query_vector = l2_normalize(np.asarray(embedder.embed([query]), dtype=np.float32))
 
     node_scores, node_positions = index.node_index.search(
         query_vector, min(top_k_nodes, len(index.node_ids))
@@ -244,7 +240,6 @@ def retrieve(
 
     selected_walks.sort(key=lambda w: w["score"], reverse=True)
 
-    # Exact-dedupe by text, keeping the higher-scoring occurrence.
     seen_texts: set[str] = set()
     deduped_walks: list[dict[str, Any]] = []
     for walk in selected_walks:

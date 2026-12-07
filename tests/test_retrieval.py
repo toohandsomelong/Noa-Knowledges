@@ -70,7 +70,6 @@ def test_retrieve_top_nodes_and_per_node_walks(tmp_path):
     index, _, _ = _make_index(tmp_path)
     embedder = FakeEmbedder(dim=8)
 
-    # "rút học phần" should pull node "a" and its walks.
     result = retrieve(
         "rút học phần",
         index,
@@ -159,6 +158,4 @@ def test_retrieve_returns_empty_when_no_index(tmp_path):
         top_k_walks_per_node=1,
         max_context_tokens=1000,
     )
-    # A walk is still returned because FakeEmbedder produces deterministic vectors.
-    # The real assertion here is that the function runs without error.
     assert result["query"] == "totally unrelated query phrase"

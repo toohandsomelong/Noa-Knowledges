@@ -48,7 +48,6 @@ def isolated_graph():
 
 
 def _graph_hash(graph):
-    # Tests use a stable placeholder; module function is private.
     from kgrag.walks import _graph_hash as gh
 
     return gh(graph)
@@ -146,7 +145,6 @@ def test_generate_walks_counts_and_strategies(simple_graph):
     strategies = {"bfs": 0, "random": 0}
     for walk in walks:
         strategies[walk.strategy] += 1
-    # a,b,c each get 1 bfs root walk; spanning tree adds b from a, c from b.
     assert strategies["bfs"] == 6
     assert strategies["random"] == 9
 
@@ -194,7 +192,6 @@ def test_generate_walks_on_real_graph(graph):
     )
     assert walks
     assert all(isinstance(w, Walk) for w in walks)
-    # BFS spanning tree: no duplicate end nodes per root.
     by_root: dict[str, list[str]] = {}
     for w in walks:
         by_root.setdefault(w.start_node, []).append(w.nodes[-1])

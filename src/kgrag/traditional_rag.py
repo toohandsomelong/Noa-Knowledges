@@ -172,7 +172,7 @@ class ChunkIndex:
 
     chunk_ids: list[str]
     texts: list[str]
-    index: faiss.IndexFlatIP
+    index: faiss.Index
     vectors: np.ndarray
     metadata: dict[str, Any]
 
@@ -192,9 +192,7 @@ def build_chunk_index(
 
     chunk_ids = [chunk.chunk_id for chunk in chunks]
     texts = [chunk.text for chunk in chunks]
-    vectors = l2_normalize(
-        embed_batch(texts, embedder, batch_size=embed_batch_size)
-    )
+    vectors = l2_normalize(embed_batch(texts, embedder, batch_size=embed_batch_size))
 
     dim = vectors.shape[1]
     index = faiss.IndexFlatIP(dim)
@@ -267,9 +265,7 @@ def retrieve_chunks(
             "retrieved_chunk_count": 0,
         }
 
-    query_vector = l2_normalize(
-        np.asarray(embedder.embed([query]), dtype=np.float32)
-    )
+    query_vector = l2_normalize(np.asarray(embedder.embed([query]), dtype=np.float32))
     scores, positions = index.index.search(
         query_vector, min(top_k, len(index.chunk_ids))
     )
@@ -313,12 +309,24 @@ def retrieve_chunks(
     }
 
 
-_SYSTEM_PROMPT = (
-    "Bạn là trợ lý trả lời câu hỏi về quy chế đào tạo đại học. "
-    "Chỉ sử dụng thông tin trong NGỮ CẢNH dưới đây. "
-    "Nếu ngữ cảnh không đủ để trả lời, hãy trả lời đúng: {abstain_text}. "
-    "Trả lời ngắn gọn, nêu rõ điều/khoản/điểm nếu có."
-)
+_SYSTEM_PROMPT = """
+Bạn là trợ lý hỏi đáp về quy chế đào tạo đại học.
+
+NHIỆM VỤ:
+Trả lời câu hỏi dựa trên NGỮ CẢNH được cung cấp.
+
+QUY TẮC:
+1. Tìm thông tin liên quan đến câu hỏi trong NGỮ CẢNH.
+2. Có thể diễn đạt lại hoặc tổng hợp thông tin từ NGỮ CẢNH.
+3. Không yêu cầu câu trả lời phải xuất hiện nguyên văn trong NGỮ CẢNH.
+4. Chỉ trả lời nội dung trực tiếp liên quan đến câu hỏi.
+5. Không giải thích, bình luận hoặc thêm thông tin không cần thiết.
+6. Nếu NGỮ CẢNH thực sự không chứa thông tin để trả lời,
+   chỉ xuất ra: {abstain_text}
+
+ĐỊNH DẠNG:
+Chỉ xuất câu trả lời, không có lời dẫn hay giải thích.
+"""
 
 
 def _build_prompt(
@@ -383,8 +391,7 @@ def answer_question(
         "context_tokens": result["context_tokens"],
         "context_chars": result["context_chars"],
         "retrieved_chunk_scores": {
-            chunk["chunk_id"]: round(chunk["score"], 6)
-            for chunk in result["chunks"]
+            chunk["chunk_id"]: round(chunk["score"], 6) for chunk in result["chunks"]
         },
     }
 

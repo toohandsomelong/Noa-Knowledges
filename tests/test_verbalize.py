@@ -64,7 +64,7 @@ def test_verbalization_cache_hit_avoids_call(tmp_path):
     cache2 = VerbalizationCache.load(tmp_path / "cache.jsonl")
     records2, stats = verbalize_walks(walks, chat, cache=cache2, progress=False)
     assert stats["cached"] == 1
-    assert len(chat.calls) == 1  # no new call
+    assert len(chat.calls) == 1
     assert records1 == records2
 
 
@@ -155,7 +155,6 @@ def test_batch_fallback_to_individual_on_bad_json():
     records, stats = verbalize_walks(
         walks, chat, batch_size=2, workers=1, progress=False
     )
-    # Falls back to single walk, FakeChat returns same string each time.
     assert records[0]["content"] == "not json"
 
 

@@ -95,8 +95,7 @@ def test_abstain_when_no_walks(index_dir):
         top_k_nodes=1,
         top_k_walks_per_node=1,
     )
-    # FakeEmbedder still returns some walk, so this test mainly checks the path.
-    assert result["answer"]  # non-empty
+    assert result["answer"]
 
 
 def test_min_node_score_abstains(index_dir):
@@ -162,7 +161,6 @@ def test_build_index_cli(tmp_path):
     class FakeEmbedderNoNetwork(FakeEmbedder):
         pass
 
-    # Replace OllamaEmbedder with a fake for this CLI invocation.
     original_embedder = OllamaEmbedder
     try:
         import kgrag.walk_retrieve as wr

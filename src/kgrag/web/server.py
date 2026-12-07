@@ -118,9 +118,7 @@ def create_app(service: QAService) -> FastAPI:
     @app.post("/api/reindex")
     def reindex(req: ReindexRequest) -> JSONResponse:
         try:
-            result = service.reindex(
-                walk_type=req.walk_type, index_mode=req.index_mode
-            )
+            result = service.reindex(walk_type=req.walk_type, index_mode=req.index_mode)
         except FileNotFoundError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
         logger.info(
@@ -141,7 +139,7 @@ def run_server(service: QAService) -> None:
     port = find_available_port()
     url = f"http://127.0.0.1:{port}"
     logger.info("serving %s", url)
-    webbrowser.open(url)
+    # webbrowser.open(url)
 
     config = uvicorn.Config(
         app,

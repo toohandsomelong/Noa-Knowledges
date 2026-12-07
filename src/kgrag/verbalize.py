@@ -345,7 +345,6 @@ def _verbalize_batch(
             format=schema,
         )
     except RuntimeError:
-        # Model refused/returned no content for this batch size; split and retry.
         if len(walks) > 1:
             mid = len(walks) // 2
             left = _verbalize_batch(walks[:mid], chat, model, max_node_text_chars)
@@ -362,14 +361,12 @@ def _verbalize_batch(
             for walk, sentence in zip(walks, sentences)
         ]
 
-    # Fallback: split batch in half rather than individual calls to save quota.
     if len(walks) > 1:
         mid = len(walks) // 2
         left = _verbalize_batch(walks[:mid], chat, model, max_node_text_chars)
         right = _verbalize_batch(walks[mid:], chat, model, max_node_text_chars)
         return left + right
 
-    # Should never reach here, but guard against infinite recursion.
     return [_record_for_walk(walks[0], text, model, max_node_text_chars)]
 
 
@@ -422,7 +419,6 @@ def verbalize_walks(
         else:
             missing.append(walk)
 
-    # Separate trivial length-0 walks; don't waste LLM calls on them.
     trivial: list[Walk] = [w for w in missing if w.depth == 0]
     llm_missing: list[Walk] = [w for w in missing if w.depth > 0]
 

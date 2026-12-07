@@ -41,13 +41,24 @@ def cache_key_for(walk_type: str, index_mode: str, question: str) -> str:
 
 DEFAULT_ABSTAIN_TEXT = "Tôi không biết câu trả lời"
 
-SYSTEM_PROMPT = (
-    "Bạn là trợ lý trả lời câu hỏi về quy chế đào tạo đại học. "
-    "Chỉ sử dụng thông tin trong NGỮ CẢNH dưới đây. "
-    "Nếu ngữ cảnh không đủ để trả lời, hãy trả lời rằng: {abstain_text}. "
-    "Trả lời ngắn gọn, nêu rõ điều/khoản/điểm nếu có."
-)
+SYSTEM_PROMPT = """
+Bạn là trợ lý hỏi đáp về quy chế đào tạo đại học.
 
+NHIỆM VỤ:
+Trả lời câu hỏi dựa trên NGỮ CẢNH được cung cấp.
+
+QUY TẮC:
+1. Tìm thông tin liên quan đến câu hỏi trong NGỮ CẢNH.
+2. Có thể diễn đạt lại hoặc tổng hợp thông tin từ NGỮ CẢNH.
+3. Không yêu cầu câu trả lời phải xuất hiện nguyên văn trong NGỮ CẢNH.
+4. Chỉ trả lời nội dung trực tiếp liên quan đến câu hỏi.
+5. Không giải thích, bình luận hoặc thêm thông tin không cần thiết.
+6. Nếu NGỮ CẢNH thực sự không chứa thông tin để trả lời,
+   chỉ xuất ra: {abstain_text}
+
+ĐỊNH DẠNG:
+Chỉ xuất câu trả lời, không có lời dẫn hay giải thích.
+"""
 
 def _build_prompt(question: str, context: str, abstain_text: str) -> list[dict[str, str]]:
     system = SYSTEM_PROMPT.format(abstain_text=abstain_text)

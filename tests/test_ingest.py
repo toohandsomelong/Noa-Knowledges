@@ -32,7 +32,7 @@ def test_load_source_discovers_file():
 
 def test_all_articles_parsed(parsed):
     articles = [u for u in parsed.units if u.level == "article"]
-    assert len(articles) == 35  # 3 decision articles + 32 regulation articles
+    assert len(articles) == 35
 
 
 def test_no_duplicate_ids(parsed):
@@ -68,7 +68,7 @@ def test_article_13_has_clauses_points_and_table(parsed):
 
     assert len(clauses) >= 3
     assert len(points) >= 4
-    assert len(table_rows) == 8  # A, B+, B, C+, C, D+, D, F
+    assert len(table_rows) == 8
 
 
 def test_article_18_exists(parsed):
