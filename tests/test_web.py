@@ -48,6 +48,10 @@ class _FakeService:
             },
         }
 
+    def preflight(self, question, **kwargs):
+        if not question.strip():
+            raise ValueError("question must not be empty")
+
     def clear_cache(self):
         self.cleared += 1
         return 3
@@ -125,6 +129,9 @@ def test_ask_default_counts(client):
         "re_cache": False,
         "index_mode": "verbalized",
         "walk_type": "bfs",
+        "temperature": None,
+        "seed": None,
+        "max_output_tokens": None,
     }
 
 
@@ -141,6 +148,9 @@ def test_ask_override_counts(client):
             "re_cache": True,
             "index_mode": "raw",
             "walk_type": "random",
+            "temperature": 0.7,
+            "seed": 123,
+            "max_output_tokens": 256,
         },
     )
     assert response.status_code == 200
@@ -153,6 +163,9 @@ def test_ask_override_counts(client):
         "re_cache": True,
         "index_mode": "raw",
         "walk_type": "random",
+        "temperature": 0.7,
+        "seed": 123,
+        "max_output_tokens": 256,
     }
 
 
@@ -160,6 +173,26 @@ def test_ask_invalid_count(client):
     response = client.post(
         "/api/ask",
         json={"question": "Hello?", "top_k_nodes": 0},
+    )
+    assert response.status_code == 422
+
+
+def test_ask_invalid_generation_params(client):
+    response = client.post(
+        "/api/ask",
+        json={"question": "Hello?", "temperature": 3.0},
+    )
+    assert response.status_code == 422
+
+    response = client.post(
+        "/api/ask",
+        json={"question": "Hello?", "seed": -1},
+    )
+    assert response.status_code == 422
+
+    response = client.post(
+        "/api/ask",
+        json={"question": "Hello?", "max_output_tokens": 8},
     )
     assert response.status_code == 422
 
@@ -444,3 +477,47 @@ def test_build_graph_payload():
     assert ("a", "b", "contains") in relations
     assert ("b", "a", "references") in relations
     assert any(edge["on_walk"] for edge in payload["edges"])
+
+
+def test_ask_stream_emits_tokens_then_done(client):
+    service = client.app.state.service
+
+    def fake_ask(question, **kwargs):
+        on_token = kwargs.get("on_token")
+        if on_token is not None:
+            on_token("Hel")
+            on_token("lo")
+        return {
+            "question": question,
+            "answer": "Hello",
+            "abstained": False,
+            "node_ids": [],
+            "walk_ids": [],
+        }
+
+    service.ask = fake_ask
+
+    with client.stream(
+        "POST", "/api/ask/stream", json={"question": "Hello?"}
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    assert "event: token" in body
+    assert '"Hel"' in body
+    assert '"lo"' in body
+    assert "event: done" in body
+    assert '"Hello"' in body
+
+
+def test_ask_stream_empty_index_409(client):
+    def fake_preflight(question, **kwargs):
+        raise EmptyIndexError("random", "raw")
+
+    client.app.state.service.preflight = fake_preflight
+    response = client.post(
+        "/api/ask/stream",
+        json={"question": "Hello?", "walk_type": "random", "index_mode": "raw"},
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "empty_index"

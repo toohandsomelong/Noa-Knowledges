@@ -344,7 +344,7 @@ def _answer(
     abstain_text: str,
 ) -> str:
     messages = _build_prompt(question, context, abstain_text)
-    return chat.chat(messages, temperature=0.0, num_predict=512, seed=42)
+    return chat.chat(messages, temperature=0.0, num_predict=512)
 
 
 def answer_question(

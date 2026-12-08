@@ -12,6 +12,9 @@ const DEFAULT_SETTINGS = {
   useCache: true,
   verbalized: true,
   walkType: "bfs",
+  temperature: 0,
+  seed: null,
+  maxOutputTokens: 512,
 };
 
 const FONT_SIZE_PX = {
@@ -55,6 +58,11 @@ const minScoreValue = document.getElementById("min-score-value");
 const verbalizedToggle = document.getElementById("verbalized-toggle");
 const walkTypeSelect = document.getElementById("walk-type");
 const useCacheToggle = document.getElementById("use-cache-toggle");
+const temperatureInput = document.getElementById("temperature");
+const seedInput = document.getElementById("seed");
+const maxOutputTokensInput = document.getElementById("max-output-tokens");
+const temperatureValue = document.getElementById("temperature-value");
+const maxOutputTokensValue = document.getElementById("max-output-tokens-value");
 
 const clearCacheBtn = document.getElementById("clear-cache");
 const cacheStatus = document.getElementById("cache-status");
@@ -126,10 +134,15 @@ function applySettings() {
     walkTypeSelect.value = settings.walkType;
   }
   useCacheToggle.checked = settings.useCache;
+  temperatureInput.value = String(settings.temperature);
+  seedInput.value = settings.seed === null ? "" : String(settings.seed);
+  maxOutputTokensInput.value = String(settings.maxOutputTokens);
   topKNodesValue.textContent = String(settings.topKNodes);
   topKWalksValue.textContent = String(settings.topKWalks);
   maxContextValue.textContent = String(settings.maxContextTokens);
   minScoreValue.textContent = formatMinScore(settings.minScore);
+  temperatureValue.textContent = Number(settings.temperature).toFixed(2);
+  maxOutputTokensValue.textContent = String(settings.maxOutputTokens);
 
   isApplying = false;
 }
@@ -153,6 +166,13 @@ function updateSettingsFromUi() {
     settings.walkType = walkTypeSelect.value;
   }
   settings.useCache = useCacheToggle.checked;
+  settings.temperature = parseFloat(temperatureInput.value);
+  const seedRaw = seedInput.value.trim();
+  settings.seed = seedRaw === "" ? null : parseInt(seedRaw, 10);
+  if (Number.isNaN(settings.seed)) {
+    settings.seed = null;
+  }
+  settings.maxOutputTokens = parseInt(maxOutputTokensInput.value, 10);
   saveSettings();
   applySettings();
 }
@@ -230,6 +250,9 @@ function getAskPayload(question, reCache) {
     re_cache: reCache,
     index_mode: settings.verbalized ? "verbalized" : "raw",
     walk_type: settings.walkType,
+    temperature: settings.temperature,
+    seed: settings.seed,
+    max_output_tokens: settings.maxOutputTokens,
   };
 }
 
@@ -242,19 +265,6 @@ function maybeScroll() {
 function setGlobalLoading(loading) {
   input.disabled = loading;
   composer.querySelector(".send").disabled = loading;
-  if (loading) {
-    const typing = document.createElement("div");
-    typing.className = "bubble bot typing";
-    typing.id = "typing";
-    typing.textContent = "Đang tìm...";
-    messages.appendChild(typing);
-  } else {
-    const typing = document.getElementById("typing");
-    if (typing) {
-      typing.remove();
-    }
-  }
-  maybeScroll();
 }
 
 function renderSources(result) {
@@ -324,9 +334,9 @@ function setBubbleLoading(bubble, loading) {
     btn.disabled = loading;
   });
   if (loading) {
-    bubble.querySelector(".bubble-tag").textContent = "Regenerating";
+    bubble.querySelector(".bubble-tag").textContent = "Answering";
     bubble.querySelector(".bubble-meta").textContent = "";
-    bubble.querySelector(".answer").textContent = "Đang tạo lại...";
+    bubble.querySelector(".answer").textContent = "Đang trả lời...";
     bubble.querySelector(".sources-container").innerHTML = "";
     updateVersionNav(bubble);
   }
@@ -398,8 +408,103 @@ function createBotBubble(question, result) {
   return bubble;
 }
 
-function appendError(text) {
-  appendBubble("bot error", escapeHtml(text));
+function parseSseFrame(frame) {
+  let event = "message";
+  const dataLines = [];
+  for (const line of frame.split("\n")) {
+    if (line.startsWith("event:")) {
+      event = line.slice(6).trim();
+    } else if (line.startsWith("data:")) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+  if (!dataLines.length) {
+    return null;
+  }
+  const raw = dataLines.join("\n");
+  try {
+    return {event, data: JSON.parse(raw)};
+  } catch {
+    return {event, data: raw};
+  }
+}
+
+function applyAnswerResult(bubble, result, isNew) {
+  if (isNew) {
+    bubble._versions = [result];
+    bubble._index = 0;
+  } else {
+    bubble._versions.push(result);
+    bubble._index = bubble._versions.length - 1;
+  }
+  renderBubble(bubble);
+}
+
+async function streamAnswer(question, bubble, reCache) {
+  const response = await fetch("/api/ask/stream", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(getAskPayload(question, reCache)),
+  });
+  if (!response.ok || !response.body) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Lỗi ${response.status}`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let answer = "";
+  let result = null;
+
+  while (true) {
+    const {value, done} = await reader.read();
+    if (done) {
+      break;
+    }
+    buffer += decoder.decode(value, {stream: true});
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary !== -1) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const parsed = parseSseFrame(frame);
+      if (parsed) {
+        if (parsed.event === "token") {
+          answer += parsed.data;
+          bubble.classList.remove("loading");
+          bubble.querySelector(".bubble-tag").textContent = "Response";
+          bubble.querySelector(".answer").innerHTML = escapeHtml(answer).replace(/\n/g, "<br>");
+          maybeScroll();
+        } else if (parsed.event === "done") {
+          result = parsed.data;
+        } else if (parsed.event === "error") {
+          throw new Error((parsed.data && parsed.data.error) || "stream failed");
+        }
+      }
+      boundary = buffer.indexOf("\n\n");
+    }
+  }
+
+  if (!result) {
+    throw new Error("stream ended without result");
+  }
+  return result;
+}
+
+async function requestAnswer(question, reCache) {
+  const response = await fetch("/api/ask", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(getAskPayload(question, reCache)),
+  });
+  const result = await response.json();
+  if (!response.ok) {
+    const text = result.code === "empty_index"
+      ? `${result.error} Select the mode and click Reindex.`
+      : (result.error || `Lỗi ${response.status}`);
+    throw new Error(text);
+  }
+  return result;
 }
 
 async function ask(question, bubble = null, reCache = false) {
@@ -408,50 +513,30 @@ async function ask(question, bubble = null, reCache = false) {
   }
   isAsking = true;
 
-  if (bubble) {
-    setBubbleLoading(bubble, true);
-  } else {
-    setGlobalLoading(true);
-  }
+  const isNew = bubble === null;
+  const target = bubble || createBotBubble(question, {
+    answer: "",
+    abstained: false,
+    node_ids: [],
+    walk_ids: [],
+  });
+  setBubbleLoading(target, true);
+  setGlobalLoading(true);
 
   try {
-    const response = await fetch("/api/ask", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(getAskPayload(question, reCache)),
-    });
-    const result = await response.json();
-    if (!response.ok) {
-      const text = result.code === "empty_index"
-        ? `${result.error} Select the mode and click Reindex.`
-        : (result.error || `Lỗi ${response.status}`);
-      if (bubble) {
-        showBubbleError(bubble, text);
-      } else {
-        appendError(text);
-      }
-      return;
+    let result;
+    try {
+      result = await streamAnswer(question, target, reCache);
+    } catch {
+      result = await requestAnswer(question, reCache);
     }
-    if (bubble) {
-      bubble._versions.push(result);
-      bubble._index = bubble._versions.length - 1;
-      renderBubble(bubble);
-    } else {
-      createBotBubble(question, result);
-    }
-  } catch {
-    if (bubble) {
-      showBubbleError(bubble, "Không thể kết nối đến máy chủ.");
-    } else {
-      appendError("Không thể kết nối đến máy chủ.");
-    }
+    applyAnswerResult(target, result, isNew);
+  } catch (error) {
+    showBubbleError(target, error.message || "Không thể kết nối đến máy chủ.");
   } finally {
     isAsking = false;
-    if (bubble) {
-      setBubbleLoading(bubble, false);
-    } else {
-      setGlobalLoading(false);
-    }
+    setBubbleLoading(target, false);
+    setGlobalLoading(false);
     maybeScroll();
   }
 }
@@ -499,6 +584,9 @@ if (walkTypeSelect) {
   walkTypeSelect.addEventListener("change", updateSettingsFromUi);
 }
 useCacheToggle.addEventListener("change", updateSettingsFromUi);
+temperatureInput.addEventListener("input", updateSettingsFromUi);
+seedInput.addEventListener("input", updateSettingsFromUi);
+maxOutputTokensInput.addEventListener("input", updateSettingsFromUi);
 clearCacheBtn.addEventListener("click", clearCache);
 reindexBtn.addEventListener("click", reindex);
 resetSettingsBtn.addEventListener("click", resetSettings);

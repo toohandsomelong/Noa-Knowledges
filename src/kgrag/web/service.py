@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import random
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import networkx as nx
 
@@ -61,6 +62,8 @@ DEFAULT_TOP_K_WALKS_PER_NODE = 5
 DEFAULT_MAX_CONTEXT_TOKENS = 4096
 _DEFAULT_NODE_TEXT_PREVIEW = 300
 DEFAULT_MIN_NODE_SCORE = 0.0
+DEFAULT_TEMPERATURE = 0.0
+DEFAULT_MAX_OUTPUT_TOKENS = 512
 
 
 @dataclass
@@ -202,6 +205,20 @@ class QAService:
             verbalizations_path=verbalizations_path,
         )
 
+    def preflight(
+        self,
+        question: str,
+        *,
+        walk_type: str = "bfs",
+        index_mode: str = "verbalized",
+    ) -> None:
+        if not question.strip():
+            raise ValueError("question must not be empty")
+        with self.lock:
+            index = self.indexes.get((walk_type, index_mode))
+        if index_is_empty(index):
+            raise EmptyIndexError(walk_type, index_mode)
+
     def ask(
         self,
         question: str,
@@ -214,6 +231,10 @@ class QAService:
         re_cache: bool = False,
         index_mode: str = "verbalized",
         walk_type: str = "bfs",
+        temperature: float | None = None,
+        seed: int | None = None,
+        max_output_tokens: int | None = None,
+        on_token: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         question = question.strip()
         if not question:
@@ -231,6 +252,13 @@ class QAService:
             else max_context_tokens
         )
         min_score = DEFAULT_MIN_NODE_SCORE if min_node_score is None else min_node_score
+        temp = DEFAULT_TEMPERATURE if temperature is None else temperature
+        max_out = (
+            DEFAULT_MAX_OUTPUT_TOKENS
+            if max_output_tokens is None
+            else max_output_tokens
+        )
+        answer_seed = seed if seed is not None else random.randint(0, 2**31 - 1)
 
         cache = self.cache if use_cache is not False else None
         cache_key = cache_key_for(walk_type, index_mode, question)
@@ -258,6 +286,10 @@ class QAService:
             walk_lookup=walk_lookup,
             index_mode=index_mode,
             walk_type=walk_type,
+            temperature=temp,
+            seed=answer_seed,
+            num_predict=max_out,
+            on_token=on_token,
         )
         if "trace" not in result and index is not None:
             result["trace"] = _trace_from_cached(result, index, walk_lookup, max_ctx)
@@ -272,13 +304,16 @@ class QAService:
         elapsed = time.perf_counter() - start
         logger.info(
             "ask q=%r cached=%s k_nodes=%d k_walks=%d max_ctx=%d min_score=%.2f "
-            "nodes=%s walks=%s abstained=%s elapsed=%.2fs",
+            "temp=%.2f seed=%d max_out=%d nodes=%s walks=%s abstained=%s elapsed=%.2fs",
             _truncate(question, 80),
             cached,
             k_nodes,
             k_walks,
             max_ctx,
             min_score,
+            temp,
+            answer_seed,
+            max_out,
             result.get("node_ids", []),
             result.get("walk_ids", []),
             result.get("abstained"),

@@ -273,6 +273,48 @@
         <div class="settings-section">
           <div class="section-head">
             <span class="section-code">03</span>
+            <h2 class="section-title">Generation</h2>
+            <span class="section-line"></span>
+          </div>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Temperature</span>
+              <span class="row-desc">0 = deterministic; higher = more varied</span>
+            </span>
+            <span class="row-control">
+              <span class="range-wrap">
+                <input type="range" id="temperature" min="0" max="2" step="0.05" value="0">
+                <span class="range-ticks"></span>
+              </span>
+              <span class="value-chip" id="temperature-value">0</span>
+            </span>
+          </label>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Seed</span>
+              <span class="row-desc">Empty = random each answer</span>
+            </span>
+            <span class="row-control">
+              <input type="number" id="seed" class="number-input" min="0" step="1" placeholder="random">
+            </span>
+          </label>
+          <label class="row-plate">
+            <span class="row-copy">
+              <span class="row-label">Max output tokens</span>
+              <span class="row-desc">Limit generated answer length</span>
+            </span>
+            <span class="row-control">
+              <span class="range-wrap">
+                <input type="range" id="max-output-tokens" min="64" max="2048" step="64" value="512">
+                <span class="range-ticks"></span>
+              </span>
+              <span class="value-chip" id="max-output-tokens-value">512</span>
+            </span>
+          </label>
+        </div>
+        <div class="settings-section">
+          <div class="section-head">
+            <span class="section-code">04</span>
             <h2 class="section-title">Cache</h2>
             <span class="section-line"></span>
           </div>
@@ -300,7 +342,7 @@
         </div>
         <div class="settings-section">
           <div class="section-head">
-            <span class="section-code">04</span>
+            <span class="section-code">05</span>
             <h2 class="section-title">Retrieval index</h2>
             <span class="section-line"></span>
           </div>

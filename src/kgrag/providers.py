@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 from abc import ABC, abstractmethod
-from typing import Any, Sequence
+from typing import Any, Iterator, Sequence
 
 import requests
 
@@ -33,10 +33,30 @@ class ChatModel(ABC):
         temperature: float = 0.0,
         num_ctx: int = 8192,
         num_predict: int = 512,
-        seed: int = 42,
+        seed: int | None = None,
         format: dict[str, Any] | str | None = None,
     ) -> str:
         """Return the model's response content."""
+
+    def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float = 0.0,
+        num_ctx: int = 8192,
+        num_predict: int = 512,
+        seed: int | None = None,
+        format: dict[str, Any] | str | None = None,
+    ) -> Iterator[str]:
+        """Yield response chunks; default emits the full answer once."""
+        yield self.chat(
+            messages,
+            temperature=temperature,
+            num_ctx=num_ctx,
+            num_predict=num_predict,
+            seed=seed,
+            format=format,
+        )
 
 
 def _join_url(base: str, path: str) -> str:
@@ -146,20 +166,22 @@ class OllamaChat(ChatModel):
         temperature: float = 0.0,
         num_ctx: int = 4096,
         num_predict: int = 512,
-        seed: int = 42,
+        seed: int | None = None,
         format: dict[str, Any] | str | None = None,
     ) -> str:
         def _call() -> str:
+            options: dict[str, Any] = {
+                "temperature": temperature,
+                "num_ctx": num_ctx,
+                "num_predict": num_predict,
+            }
+            if seed is not None:
+                options["seed"] = seed
             payload: dict[str, Any] = {
                 "model": self.model,
                 "messages": messages,
                 "stream": False,
-                "options": {
-                    "temperature": temperature,
-                    "num_ctx": num_ctx,
-                    "num_predict": num_predict,
-                    "seed": seed,
-                },
+                "options": options,
             }
             if format is not None:
                 payload["format"] = format
@@ -183,6 +205,56 @@ class OllamaChat(ChatModel):
                 "Start the server with `ollama serve` and ensure the model is pulled."
             ) from exc
 
+    def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float = 0.0,
+        num_ctx: int = 4096,
+        num_predict: int = 512,
+        seed: int | None = None,
+        format: dict[str, Any] | str | None = None,
+    ) -> Iterator[str]:
+        def _stream() -> Iterator[str]:
+            options: dict[str, Any] = {
+                "temperature": temperature,
+                "num_ctx": num_ctx,
+                "num_predict": num_predict,
+            }
+            if seed is not None:
+                options["seed"] = seed
+            payload: dict[str, Any] = {
+                "model": self.model,
+                "messages": messages,
+                "stream": True,
+                "options": options,
+            }
+            if format is not None:
+                payload["format"] = format
+            response = requests.post(
+                _join_url(self.base_url, "/api/chat"),
+                json=payload,
+                timeout=self.timeout,
+                stream=True,
+            )
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if not line:
+                    continue
+                data = json.loads(line)
+                chunk = (data.get("message") or {}).get("content")
+                if chunk:
+                    yield chunk
+                if data.get("done"):
+                    break
+
+        try:
+            yield from _stream()
+        except requests.ConnectionError as exc:
+            raise RuntimeError(
+                "Could not connect to Ollama. "
+                "Start the server with `ollama serve` and ensure the model is pulled."
+            ) from exc
 
 
 class _RateLimiter:
@@ -231,7 +303,7 @@ class CloudflareChat(ChatModel):
         temperature: float = 0.0,
         num_ctx: int = 4096,
         num_predict: int = 512,
-        seed: int = 42,
+        seed: int | None = None,
         format: dict[str, Any] | str | None = None,
     ) -> str:
         if not self.account_id or not self.api_token:
@@ -252,8 +324,9 @@ class CloudflareChat(ChatModel):
                 "messages": messages,
                 "temperature": temperature,
                 "max_tokens": num_predict,
-                "seed": seed,
             }
+            if seed is not None:
+                payload["seed"] = seed
             if self.chat_template_kwargs:
                 payload["chat_template_kwargs"] = self.chat_template_kwargs
             response = requests.post(
@@ -318,7 +391,7 @@ class FakeChat(ChatModel):
         temperature: float = 0.0,
         num_ctx: int = 8192,
         num_predict: int = 512,
-        seed: int = 42,
+        seed: int | None = None,
         format: dict[str, Any] | str | None = None,
     ) -> str:
         self.calls.append(messages)

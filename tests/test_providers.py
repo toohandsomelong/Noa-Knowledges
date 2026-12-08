@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from kgrag.providers import FakeChat, FakeEmbedder, OllamaChat, OllamaEmbedder
+from kgrag.providers import CloudflareChat, FakeChat, FakeEmbedder, OllamaChat, OllamaEmbedder
 
 
 def test_fake_embedder_returns_normalized_vectors():
@@ -148,3 +148,82 @@ def test_ollama_chat_retry_then_raise(monkeypatch):
     with pytest.raises(RuntimeError, match="Ollama"):
         chat.chat([{"role": "user", "content": "q"}])
     assert attempts["count"] == 2
+
+
+def test_ollama_chat_stream(monkeypatch):
+    calls: list[dict] = []
+
+    def fake_post(url, *, json, timeout, stream=False):
+        calls.append({"url": url, "json": json, "stream": stream})
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def iter_lines(self):
+                yield b'{"message": {"content": "Hel"}, "done": false}'
+                yield b'{"message": {"content": "lo"}, "done": false}'
+                yield b'{"message": {"content": ""}, "done": true}'
+
+        return Response()
+
+    monkeypatch.setattr("kgrag.providers.requests.post", fake_post)
+    chat = OllamaChat(model="m", base_url="http://x")
+    chunks = list(
+        chat.chat_stream(
+            [{"role": "user", "content": "q"}],
+            temperature=0.5,
+            seed=7,
+        )
+    )
+    assert chunks == ["Hel", "lo"]
+    assert calls[0]["stream"] is True
+    assert calls[0]["json"]["stream"] is True
+    assert calls[0]["json"]["options"]["seed"] == 7
+
+def test_ollama_chat_omits_seed_when_none(monkeypatch):
+    calls: list[dict] = []
+
+    def fake_post(url, *, json, timeout, **kwargs):
+        calls.append(json)
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"message": {"content": "answer"}}
+
+            def iter_lines(self):
+                yield b'{"message": {"content": "answer"}, "done": true}'
+
+        return Response()
+
+    monkeypatch.setattr("kgrag.providers.requests.post", fake_post)
+    chat = OllamaChat(model="m", base_url="http://x")
+    chat.chat([{"role": "user", "content": "q"}])
+    list(chat.chat_stream([{"role": "user", "content": "q"}]))
+    assert "seed" not in calls[0]["options"]
+    assert "seed" not in calls[1]["options"]
+
+
+def test_cloudflare_chat_omits_seed_when_none(monkeypatch):
+    payloads: list[dict] = []
+
+    def fake_post(url, *, headers, json, timeout):
+        payloads.append(json)
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"choices": [{"message": {"content": "answer"}}]}
+
+        return Response()
+
+    monkeypatch.setattr("kgrag.providers.requests.post", fake_post)
+    chat = CloudflareChat(model="m", account_id="a", api_token="t", base_url="http://x")
+    chat.chat([{"role": "user", "content": "q"}])
+    assert "seed" not in payloads[0]
+

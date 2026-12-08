@@ -1,6 +1,6 @@
 deepseek:
   base_url: https://api.deepseek.com
   generator_model: deepseek-flash
-  judge_model: deepseek-v4-pro
+  judge_model: deepseek-flash
   thinking: disabled
   temperature: 0.0

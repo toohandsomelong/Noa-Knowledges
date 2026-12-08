@@ -278,3 +278,44 @@ def test_build_index_cli_random_walk_type(tmp_path):
     random_index = load_index(random_index_dir)
     assert random_index.walk_texts == ["random template a"]
 
+
+def test_answer_question_streams_tokens(index_dir):
+    class StreamingChat:
+        def chat(self, messages, **kwargs):
+            return "Hello world"
+
+        def chat_stream(self, messages, **kwargs):
+            yield "Hello"
+            yield " world"
+
+    embedder = FakeEmbedder(dim=8)
+    tokens: list[str] = []
+    result = answer_question(
+        "Khi nào sinh viên được rút học phần?",
+        index_dir,
+        embedder,
+        StreamingChat(),
+        on_token=tokens.append,
+    )
+    assert tokens == ["Hello", " world"]
+    assert result["answer"] == "Hello world"
+
+def test_answer_question_seed_defaults_to_none(index_dir):
+    class RecordingChat:
+        def __init__(self):
+            self.kwargs = None
+
+        def chat(self, messages, **kwargs):
+            self.kwargs = kwargs
+            return "answer"
+
+    embedder = FakeEmbedder(dim=8)
+    chat = RecordingChat()
+    answer_question(
+        "Khi nào sinh viên được rút học phần?",
+        index_dir,
+        embedder,
+        chat,
+    )
+    assert chat.kwargs["seed"] is None
+

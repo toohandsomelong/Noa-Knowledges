@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import networkx as nx
 
@@ -73,10 +73,32 @@ def _answer(
     abstain_text: str,
     index_mode: str = "verbalized",
     walk_type: str = "bfs",
+    temperature: float = 0.0,
+    seed: int | None = None,
+    num_predict: int = 512,
+    on_token: Callable[[str], None] | None = None,
 ) -> str:
     messages = _build_prompt(question, context, abstain_text)
     print(f"walk_type={walk_type} index_mode={index_mode}", messages)
-    return chat.chat(messages, temperature=0.0, num_predict=512, seed=42)
+    if on_token is None:
+        return chat.chat(
+            messages,
+            temperature=temperature,
+            num_predict=num_predict,
+            seed=seed,
+        )
+    chunks: list[str] = []
+    for chunk in chat.chat_stream(
+        messages,
+        temperature=temperature,
+        num_predict=num_predict,
+        seed=seed,
+    ):
+        if not chunk:
+            continue
+        chunks.append(chunk)
+        on_token(chunk)
+    return "".join(chunks)
 
 
 def _build_trace(
@@ -137,6 +159,10 @@ def answer_question(
     walk_lookup: dict[str, Walk] | None = None,
     index_mode: str = "verbalized",
     walk_type: str = "bfs",
+    temperature: float = 0.0,
+    seed: int | None = None,
+    num_predict: int = 512,
+    on_token: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Answer a single question using Walk&Retrieve."""
     key = cache_key or question
@@ -173,7 +199,18 @@ def answer_question(
             "trace": trace,
         }
     else:
-        answer = _answer(question, result["context"], chat, abstain_text, index_mode, walk_type)
+        answer = _answer(
+            question,
+            result["context"],
+            chat,
+            abstain_text,
+            index_mode,
+            walk_type,
+            temperature=temperature,
+            seed=seed,
+            num_predict=num_predict,
+            on_token=on_token,
+        )
         abstained = answer.strip() == abstain_text.strip()
         answer_result = {
             "question": question,

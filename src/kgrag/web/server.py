@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import queue
 import socket
+import threading
 import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -21,6 +24,10 @@ logger = logging.getLogger("kgrag.web")
 
 PREFERRED_PORTS = [6969, 6767, 6967, 8000]
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def _sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 class AskRequest(BaseModel):
@@ -33,6 +40,9 @@ class AskRequest(BaseModel):
     re_cache: bool = False
     index_mode: Literal["verbalized", "raw"] | None = None
     walk_type: Literal["bfs", "random"] | None = None
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    seed: int | None = Field(default=None, ge=0)
+    max_output_tokens: int | None = Field(default=None, ge=16, le=2048)
 
 
 class ReindexRequest(BaseModel):
@@ -94,6 +104,9 @@ def create_app(service: QAService) -> FastAPI:
                 re_cache=req.re_cache,
                 index_mode=req.index_mode or "verbalized",
                 walk_type=req.walk_type or "bfs",
+                temperature=req.temperature,
+                seed=req.seed,
+                max_output_tokens=req.max_output_tokens,
             )
         except EmptyIndexError as exc:
             return JSONResponse(
@@ -108,6 +121,73 @@ def create_app(service: QAService) -> FastAPI:
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
         return JSONResponse(result)
+
+    @app.post("/api/ask/stream")
+    def ask_stream(req: AskRequest):
+        try:
+            service.preflight(
+                req.question,
+                index_mode=req.index_mode or "verbalized",
+                walk_type=req.walk_type or "bfs",
+            )
+        except EmptyIndexError as exc:
+            return JSONResponse(
+                {
+                    "error": str(exc),
+                    "code": "empty_index",
+                    "walk_type": exc.walk_type,
+                    "index_mode": exc.index_mode,
+                },
+                status_code=409,
+            )
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+
+        def event_stream():
+            events: queue.Queue[tuple[str, Any]] = queue.Queue()
+
+            def on_token(chunk: str) -> None:
+                events.put(("token", chunk))
+
+            def worker() -> None:
+                try:
+                    result = service.ask(
+                        req.question,
+                        top_k_nodes=req.top_k_nodes,
+                        top_k_walks_per_node=req.top_k_walks_per_node,
+                        max_context_tokens=req.max_context_tokens,
+                        min_node_score=req.min_node_score,
+                        use_cache=req.use_cache,
+                        re_cache=req.re_cache,
+                        index_mode=req.index_mode or "verbalized",
+                        walk_type=req.walk_type or "bfs",
+                        temperature=req.temperature,
+                        seed=req.seed,
+                        max_output_tokens=req.max_output_tokens,
+                        on_token=on_token,
+                    )
+                    events.put(("done", result))
+                except Exception as exc:  # noqa: BLE001 - surfaced to the client
+                    logger.exception("stream ask failed")
+                    events.put(("error", {"error": str(exc)}))
+
+            threading.Thread(target=worker, daemon=True).start()
+            while True:
+                kind, payload = events.get()
+                if kind == "token":
+                    yield _sse("token", payload)
+                elif kind == "done":
+                    yield _sse("done", payload)
+                    break
+                else:
+                    yield _sse("error", payload)
+                    break
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/api/cache/clear")
     async def clear_cache() -> JSONResponse:
