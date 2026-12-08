@@ -20,6 +20,7 @@ from kgrag.providers import (
     DEFAULT_OLLAMA_URL,
     ChatModel,
     CloudflareChat,
+    DeepSeekChat,
     OllamaChat,
 )
 from kgrag.walks import Walk, load_walks
@@ -44,9 +45,9 @@ _SYSTEM_PROMPT = (
     "- Do not include the citation path in your sentences.\n"
     "- Preserve all content and numbers from each chain.\n"
     "- Do not add any information not in the chains.\n"
-    "- Never use the word \"chứa\".\n"
+    '- Never use the word "chứa".\n'
     "- Do not explain, do not reason step by step, and do not use tools.\n"
-    "- Return JSON with key \"sentences\" containing exactly N sentences, in the same order as the N chains.\n\n"
+    '- Return JSON with key "sentences" containing exactly N sentences, in the same order as the N chains.\n\n'
     "Example:\n"
     f"Input:\n{_EXAMPLE_INPUT}\n\n"
     f'Output:\n{{"sentences": ["{_EXAMPLE_OUTPUT}"]}}'
@@ -61,7 +62,7 @@ _SYSTEM_PROMPT_SINGLE = (
     "- Do not include the citation path in your sentence.\n"
     "- Preserve all content and numbers from the chain.\n"
     "- Do not add any information not in the chain.\n"
-    "- Never use the word \"chứa\".\n"
+    '- Never use the word "chứa".\n'
     "- Do not explain, do not reason step by step, and do not use tools.\n"
     "- Return only the Vietnamese sentence.\n\n"
     "Example:\n"
@@ -222,8 +223,7 @@ def _build_citation_header(walk: Walk) -> str:
         if seen:
             deduped_groups.append(seen)
 
-    return "; ".join(", ".join(group) for group in deduped_groups
-    )
+    return "; ".join(", ".join(group) for group in deduped_groups)
 
 
 def _check_content_fidelity(
@@ -268,9 +268,7 @@ def _record_for_walk(
     usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     content = text.strip().strip('"').strip("'")
-    ok, dropped, added = _check_content_fidelity(
-        walk, content, max_node_text_chars
-    )
+    ok, dropped, added = _check_content_fidelity(walk, content, max_node_text_chars)
     header = _build_citation_header(walk)
     final_text = f"{header}\n{content}" if header else content
     record: dict[str, Any] = {
@@ -291,7 +289,12 @@ def _record_for_walk(
 def _parse_sentences(text: str, expected: int) -> list[str] | None:
     cleaned = text.strip()
     if cleaned.startswith("```"):
-        cleaned = cleaned.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        cleaned = (
+            cleaned.removeprefix("```json")
+            .removeprefix("```")
+            .removesuffix("```")
+            .strip()
+        )
     try:
         parsed = json.loads(cleaned)
         sentences = parsed["sentences"]
@@ -325,7 +328,9 @@ def _verbalize_batch(
             },
         ]
         text = chat.chat(messages, temperature=0.0, num_predict=256, seed=42)
-        return [_record_for_walk(walks[0], text, model, max_node_text_chars, _last_usage())]
+        return [
+            _record_for_walk(walks[0], text, model, max_node_text_chars, _last_usage())
+        ]
 
     messages = [
         {"role": "system", "content": _SYSTEM_PROMPT},
@@ -370,9 +375,15 @@ def _verbalize_batch(
     return [_record_for_walk(walks[0], text, model, max_node_text_chars)]
 
 
-def _trivial_verbalization(walk: Walk, model: str, max_node_text_chars: int) -> dict[str, Any]:
+def _trivial_verbalization(
+    walk: Walk, model: str, max_node_text_chars: int
+) -> dict[str, Any]:
     """For length-0 walks, use the node text as content; header is prepended separately."""
-    text = _prepare_node_text(walk.node_texts[0], max_node_text_chars) if walk.node_texts else ""
+    text = (
+        _prepare_node_text(walk.node_texts[0], max_node_text_chars)
+        if walk.node_texts
+        else ""
+    )
     return _record_for_walk(walk, text, model, max_node_text_chars)
 
 
@@ -525,6 +536,17 @@ def _build_chat(args: argparse.Namespace) -> ChatModel:
             timeout=args.cloudflare_timeout,
             chat_template_kwargs=chat_template_kwargs,
         )
+    if args.provider == "deepseek":
+        api_key = args.deepseek_api_key or config.deepseek_api_key()
+        base_url = args.deepseek_base_url or config.deepseek_base_url()
+        if not api_key:
+            raise SystemExit("DeepSeek provider requires DEEPSEEK_API_KEY.")
+        return DeepSeekChat(
+            model=args.chat_model,
+            api_key=api_key,
+            base_url=base_url,
+            timeout=args.deepseek_timeout,
+        )
     raise SystemExit(f"Unknown provider: {args.provider}")
 
 
@@ -544,8 +566,8 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--provider",
-        choices=["ollama", "cloudflare"],
-        default="cloudflare",
+        choices=["ollama", "cloudflare", "deepseek"],
+        default="deepseek",
         help="LLM provider for verbalization",
     )
     parser.add_argument(
@@ -578,6 +600,22 @@ def _parse_args() -> argparse.Namespace:
         type=float,
         default=120.0,
         help="Cloudflare request timeout in seconds",
+    )
+    parser.add_argument(
+        "--deepseek-api-key",
+        default=None,
+        help="DeepSeek API key",
+    )
+    parser.add_argument(
+        "--deepseek-base-url",
+        default=None,
+        help="DeepSeek OpenAI-compatible base URL",
+    )
+    parser.add_argument(
+        "--deepseek-timeout",
+        type=float,
+        default=120.0,
+        help="DeepSeek request timeout in seconds",
     )
     parser.add_argument(
         "--limit",
@@ -619,6 +657,8 @@ def main() -> None:
     if args.chat_model is None:
         if args.provider == "cloudflare":
             args.chat_model = config.cloudflare_chat_model()
+        elif args.provider == "deepseek":
+            args.chat_model = config.deepseek_chat_model()
         else:
             args.chat_model = config.ollama_chat_model()
 

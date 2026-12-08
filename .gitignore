@@ -1,5 +1,6 @@
 *.url
 *.md
+!README.md
 data/docs/*
 temp/*
 

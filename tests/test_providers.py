@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from kgrag.providers import CloudflareChat, FakeChat, FakeEmbedder, OllamaChat, OllamaEmbedder
+from kgrag.providers import (
+    CloudflareChat,
+    DeepSeekChat,
+    FakeChat,
+    FakeEmbedder,
+    OllamaChat,
+    OllamaEmbedder,
+)
 
 
 def test_fake_embedder_returns_normalized_vectors():
@@ -181,6 +188,7 @@ def test_ollama_chat_stream(monkeypatch):
     assert calls[0]["json"]["stream"] is True
     assert calls[0]["json"]["options"]["seed"] == 7
 
+
 def test_ollama_chat_omits_seed_when_none(monkeypatch):
     calls: list[dict] = []
 
@@ -227,3 +235,33 @@ def test_cloudflare_chat_omits_seed_when_none(monkeypatch):
     chat.chat([{"role": "user", "content": "q"}])
     assert "seed" not in payloads[0]
 
+
+def test_deepseek_chat_sends_auth_and_omits_seed(monkeypatch):
+    calls: list[dict] = []
+
+    def fake_post(url, *, headers, json, timeout):
+        calls.append({"url": url, "headers": headers, "json": json})
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"choices": [{"message": {"content": "answer"}}], "usage": {}}
+
+        return Response()
+
+    monkeypatch.setattr("kgrag.providers.requests.post", fake_post)
+    chat = DeepSeekChat(model="deepseek-flash", api_key="k", base_url="http://x")
+    result = chat.chat([{"role": "user", "content": "q"}])
+    assert result == "answer"
+    assert calls[0]["url"] == "http://x/chat/completions"
+    assert calls[0]["headers"]["Authorization"] == "Bearer k"
+    assert calls[0]["json"]["model"] == "deepseek-flash"
+    assert "seed" not in calls[0]["json"]
+
+
+def test_deepseek_chat_requires_api_key():
+    chat = DeepSeekChat(model="deepseek-flash", api_key="")
+    with pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
+        chat.chat([{"role": "user", "content": "q"}])

@@ -12,6 +12,7 @@ import requests
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_EMBED_MODEL = "qwen3-embedding:0.6b"
 DEFAULT_CHAT_MODEL = "qwen2.5-rag:latest"
+DEFAULT_DEEPSEEK_URL = "https://api.deepseek.com"
 
 
 class Embedder(ABC):
@@ -356,6 +357,83 @@ class CloudflareChat(ChatModel):
             raise RuntimeError(
                 "Could not connect to Cloudflare Workers AI. "
                 "Check your network and credentials."
+            ) from exc
+
+
+class DeepSeekChat(ChatModel):
+    """Chat client for DeepSeek (OpenAI-compatible endpoint)."""
+
+    def __init__(
+        self,
+        model: str,
+        api_key: str,
+        base_url: str = DEFAULT_DEEPSEEK_URL,
+        timeout: float = 120.0,
+        max_retries: int = 6,
+        max_requests_per_minute: int = 30,
+    ):
+        self.model = model
+        self.api_key = api_key
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self._rate_limiter = _RateLimiter(max_requests_per_minute)
+        self.usage_log: list[dict[str, Any]] = []
+
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float = 0.0,
+        num_ctx: int = 4096,
+        num_predict: int = 512,
+        seed: int | None = None,
+        format: dict[str, Any] | str | None = None,
+    ) -> str:
+        if not self.api_key:
+            raise RuntimeError("DeepSeek API key missing. Set DEEPSEEK_API_KEY.")
+
+        self._rate_limiter.wait()
+
+        def _call() -> str:
+            headers = {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            }
+            payload: dict[str, Any] = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": num_predict,
+            }
+            if seed is not None:
+                payload["seed"] = seed
+            response = requests.post(
+                _join_url(self.base_url, "/chat/completions"),
+                headers=headers,
+                json=payload,
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            data = response.json()
+            self.usage_log.append(data.get("usage", {}))
+            content = data["choices"][0]["message"].get("content")
+            if content is None:
+                raise RuntimeError(
+                    f"DeepSeek model returned no content. Response: {json.dumps(data, ensure_ascii=False)[:500]}"
+                )
+            return content
+
+        try:
+            return _with_retry(
+                _call,
+                max_retries=self.max_retries,
+                base_delay=5.0,
+                on_retry_message="DeepSeek chat request failed",
+            )
+        except requests.ConnectionError as exc:
+            raise RuntimeError(
+                "Could not connect to DeepSeek. Check your network and API key."
             ) from exc
 
 
