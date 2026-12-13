@@ -54,7 +54,13 @@ def test_table_chunks_include_header_row(chunks):
         if chunk.chunk_id == "regulation:chuong-ii:dieu-10:khoan-1"
     )
     assert "| Loại học phần | Tối thiểu | Chuẩn | Tối đa |" in chunk.text
-    assert chunk.text.index("| Loại học phần |") < chunk.text.index("| Lý thuyết")
+    assert (
+        "Loại học phần: Lý thuyết, lý thuyết kết hợp thực hành | "
+        "Tối thiểu: 30 | Chuẩn: 60 | Tối đa: 200"
+    ) in chunk.text
+    assert chunk.text.index("| Loại học phần |") < chunk.text.index(
+        "Loại học phần: Lý thuyết"
+    )
 
 
 def test_all_leaf_units_are_covered(units, chunks):
@@ -171,6 +177,42 @@ def test_answer_question_uses_single_chat_call(tmp_path):
     assert "c1" in result["chunk_ids"]
     assert len(chat.calls) == 1
     assert "NGỮ CẢNH:" in chat.calls[0][1]["content"]
+
+
+class _ParameterChat(FakeChat):
+    def __init__(self):
+        super().__init__("Trước ngày 15/3.")
+        self.parameters = {}
+
+    def chat(self, messages, **kwargs):
+        self.parameters = kwargs
+        self.calls.append(messages)
+        return self.response
+
+
+def test_answer_question_preloaded_index_and_generation_params(tmp_path, monkeypatch):
+    _, embedder = _small_index(tmp_path)
+    index = load_chunk_index(tmp_path / "index")
+    chat = _ParameterChat()
+
+    def fail_load(path):
+        raise AssertionError("index must be preloaded")
+
+    monkeypatch.setattr("kgrag.traditional_rag.load_chunk_index", fail_load)
+    result = answer_question(
+        "Khi nào sinh viên được rút học phần?",
+        tmp_path / "index",
+        embedder,
+        chat,
+        index=index,
+        temperature=0.2,
+        seed=7,
+        num_predict=99,
+    )
+    assert result["answer"] == "Trước ngày 15/3."
+    assert chat.parameters["temperature"] == 0.2
+    assert chat.parameters["seed"] == 7
+    assert chat.parameters["num_predict"] == 99
 
 
 def test_answer_question_abstains_without_chunks(tmp_path):

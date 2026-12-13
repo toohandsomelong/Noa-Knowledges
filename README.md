@@ -31,3 +31,13 @@ python -m kgrag.walk_retrieve --build-index --walk-type bfs --index-mode raw
 python -m kgrag.traditional_rag --build-index              # chunks + index -> artifacts/traditional_rag
 python -m kgrag.traditional_rag --question "Câu hỏi?"      # Ollama-based
 ```
+
+The document split:
+document (0)
+  chapter (1)        Chương I
+    article (2)      Điều 1.
+      clause (3)     1. / 1: / 1)
+        point (4)    a) / a. / (a) / A)
+          subpoint (5)  - / – / + / *
+            table (6)
+              table_row (7)

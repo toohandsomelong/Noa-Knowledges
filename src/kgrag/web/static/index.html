@@ -42,7 +42,6 @@
       <div class="brand-mark">NOA</div>
       <div class="brand-copy">
         <div class="brand-name">NOA-KGS</div>
-        <div class="brand-code">// SYS.01</div>
       </div>
     </div>
     <nav class="rail-nav">
@@ -51,7 +50,6 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-chat"></use></svg>
         </span>
         <span class="rail-copy">
-          <span class="rail-code">01</span>
           <span class="rail-label">Chat</span>
         </span>
       </a>
@@ -60,7 +58,6 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-settings"></use></svg>
         </span>
         <span class="rail-copy">
-          <span class="rail-code">02</span>
           <span class="rail-label">Settings</span>
         </span>
       </a>
@@ -69,78 +66,52 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-graph"></use></svg>
         </span>
         <span class="rail-copy">
-          <span class="rail-code">03</span>
           <span class="rail-label">Graph</span>
         </span>
       </a>
     </nav>
     <div class="rail-footer">
       <span id="status" class="status" title="Disconnected"></span>
-      <span id="status-text" class="rail-status-text">LINK / OFFLINE</span>
+      <span id="status-text" class="rail-status-text">Offline</span>
     </div>
   </aside>
   <main class="module">
     <section id="chat-view" class="view active">
       <header class="module-header">
-        <div class="header-top">
-          <div class="breadcrumb">// NOA-KGS / <span class="crumb-current">CHAT</span></div>
-          <div class="header-code">MOD.01</div>
-        </div>
         <div class="header-main">
           <div class="header-copy">
             <h1 class="module-title">Chat</h1>
-            <div class="module-subtitle">Knowledge retrieval terminal</div>
           </div>
-          <div class="chip counter-chip"><span id="header-counter">00</span> MSG</div>
-        </div>
-        <div class="header-rule">
-          <span class="rule-lead"></span>
-          <span class="rule-line"></span>
-          <span class="rule-ladder"></span>
         </div>
       </header>
       <div id="messages" class="messages"></div>
       <form id="composer" class="composer">
         <div class="composer-field">
-          <span class="composer-prompt">QUERY</span>
           <textarea id="input" class="input" placeholder="Nhập câu hỏi..." rows="1"></textarea>
         </div>
         <button type="submit" class="send" aria-label="Send" title="Send">
           <svg class="icon" aria-hidden="true"><use href="#icon-send"></use></svg>
         </button>
       </form>
-      <div class="hint"><span class="key">ENTER</span> send <span class="hint-dot">/</span> <span class="key">SHIFT+ENTER</span> new line</div>
+      <div class="hint"><span class="key">ENTER</span> to send <span class="hint-dot">/</span> <span class="key">SHIFT+ENTER</span> for newline</div>
     </section>
     <section id="settings-view" class="view">
       <header class="module-header">
-        <div class="header-top">
-          <div class="breadcrumb">// NOA-KGS / <span class="crumb-current">SETTINGS</span></div>
-          <div class="header-code">MOD.02</div>
-        </div>
         <div class="header-main">
           <div class="header-copy">
             <h1 class="module-title">Settings</h1>
-            <div class="module-subtitle">Terminal configuration</div>
           </div>
-          <div class="chip counter-chip">CFG</div>
-        </div>
-        <div class="header-rule">
-          <span class="rule-lead"></span>
-          <span class="rule-line"></span>
-          <span class="rule-ladder"></span>
         </div>
       </header>
       <div class="settings-scroll">
         <div class="settings-section">
           <div class="section-head">
-            <span class="section-code">01</span>
             <h2 class="section-title">Appearance</h2>
             <span class="section-line"></span>
           </div>
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Theme</span>
-              <span class="row-desc">Light academy palette / dark HUD</span>
             </span>
             <span class="row-control">
               <span class="switch">
@@ -152,7 +123,6 @@
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Answer text size</span>
-              <span class="row-desc">Chat response typography</span>
             </span>
             <span class="row-control">
               <select id="font-size-select" class="select">
@@ -165,7 +135,6 @@
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Auto-scroll</span>
-              <span class="row-desc">Follow new messages</span>
             </span>
             <span class="row-control">
               <span class="switch">
@@ -177,7 +146,6 @@
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Show sources</span>
-              <span class="row-desc">Nodes and walks under answers</span>
             </span>
             <span class="row-control">
               <span class="switch">
@@ -189,14 +157,12 @@
         </div>
         <div class="settings-section">
           <div class="section-head">
-            <span class="section-code">02</span>
             <h2 class="section-title">Retrieval</h2>
             <span class="section-line"></span>
           </div>
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Top-k Nodes</span>
-              <span class="row-desc">Top knowledge nodes</span>
             </span>
             <span class="row-control">
               <span class="range-wrap">
@@ -209,7 +175,6 @@
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Top-k Walks</span>
-              <span class="row-desc">Context walks under each node</span>
             </span>
             <span class="row-control">
               <span class="range-wrap">
@@ -222,7 +187,6 @@
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Max context tokens</span>
-              <span class="row-desc">Answer context budget</span>
             </span>
             <span class="row-control">
               <span class="range-wrap">
@@ -235,7 +199,7 @@
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Minimum relevance</span>
-              <span class="row-desc">Drop low-score nodes; Off = disabled</span>
+              <span class="row-desc">0 = off</span>
             </span>
             <span class="row-control">
               <span class="range-wrap">
@@ -248,7 +212,6 @@
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Walk type</span>
-              <span class="row-desc">BFS = structured paths; Random = stochastic walks</span>
             </span>
             <span class="row-control">
               <select id="walk-type" class="select">
@@ -260,7 +223,6 @@
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Verbalized walks</span>
-              <span class="row-desc">On = LLM-rewritten walks; Off = raw template text</span>
             </span>
             <span class="row-control">
               <span class="switch">
@@ -272,14 +234,12 @@
         </div>
         <div class="settings-section">
           <div class="section-head">
-            <span class="section-code">03</span>
             <h2 class="section-title">Generation</h2>
             <span class="section-line"></span>
           </div>
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Temperature</span>
-              <span class="row-desc">0 = deterministic; higher = more varied</span>
             </span>
             <span class="row-control">
               <span class="range-wrap">
@@ -292,7 +252,6 @@
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Seed</span>
-              <span class="row-desc">Empty = random each answer</span>
             </span>
             <span class="row-control">
               <input type="number" id="seed" class="number-input" min="0" step="1" placeholder="random">
@@ -301,7 +260,6 @@
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Max output tokens</span>
-              <span class="row-desc">Limit generated answer length</span>
             </span>
             <span class="row-control">
               <span class="range-wrap">
@@ -314,14 +272,12 @@
         </div>
         <div class="settings-section">
           <div class="section-head">
-            <span class="section-code">04</span>
             <h2 class="section-title">Cache</h2>
             <span class="section-line"></span>
           </div>
           <label class="row-plate">
             <span class="row-copy">
               <span class="row-label">Use answer cache</span>
-              <span class="row-desc">Reuse saved exact-question answers</span>
             </span>
             <span class="row-control">
               <span class="switch">
@@ -333,7 +289,7 @@
           <div class="row-plate">
             <span class="row-copy">
               <span class="row-label">Saved answers</span>
-              <span class="row-desc">Delete the local answer cache <span id="cache-status" class="cache-status"></span></span>
+              <span class="row-desc"><span id="cache-status" class="cache-status"></span></span>
             </span>
             <span class="row-control">
               <button type="button" id="clear-cache" class="btn btn-outline danger">Clear cache</button>
@@ -342,14 +298,13 @@
         </div>
         <div class="settings-section">
           <div class="section-head">
-            <span class="section-code">05</span>
             <h2 class="section-title">Retrieval index</h2>
             <span class="section-line"></span>
           </div>
           <div class="row-plate">
             <span class="row-copy">
               <span class="row-label">Rebuild index</span>
-              <span class="row-desc">Regenerate walks and FAISS index from the graph <span id="reindex-status" class="cache-status"></span></span>
+              <span class="row-desc"><span id="reindex-status" class="cache-status"></span></span>
             </span>
             <span class="row-control">
               <button type="button" id="reindex" class="btn btn-outline">Reindex</button>
@@ -358,27 +313,16 @@
         </div>
         <div class="settings-actions">
           <button type="button" id="reset-settings" class="btn btn-outline">Restore defaults</button>
-          <span class="font-credit">Typeface: HarmonyOS Sans (Huawei Device Co., Ltd.)</span>
         </div>
       </div>
     </section>
     <section id="graph-view" class="view">
       <header class="module-header">
-        <div class="header-top">
-          <div class="breadcrumb">// NOA-KGS / <span class="crumb-current">GRAPH</span></div>
-          <div class="header-code">MOD.03</div>
-        </div>
         <div class="header-main">
           <div class="header-copy">
             <h1 class="module-title">Graph</h1>
-            <div class="module-subtitle">Retrieved nodes and walks</div>
           </div>
-          <div class="chip counter-chip" id="graph-stats">NO DATA</div>
-        </div>
-        <div class="header-rule">
-          <span class="rule-lead"></span>
-          <span class="rule-line"></span>
-          <span class="rule-ladder"></span>
+          <div class="chip counter-chip" id="graph-stats">No data</div>
         </div>
       </header>
       <div class="graph-layout">
@@ -389,7 +333,7 @@
             <span class="legend-item"><span class="legend-dot neighbor"></span>Neighbor</span>
             <span class="legend-item"><span class="legend-line contains"></span>Contains</span>
             <span class="legend-item"><span class="legend-line references"></span>References</span>
-            <span class="legend-item"><span class="legend-line walk"></span>Selected walk</span>
+            <span class="legend-item"><span class="legend-line walk"></span>Walk</span>
           </div>
           <div class="graph-actions">
             <button type="button" id="graph-fit" class="btn btn-outline">Fit</button>
@@ -397,7 +341,7 @@
           </div>
         </div>
         <div id="cy" class="graph-canvas"></div>
-        <div id="graph-empty" class="graph-empty">Ask a question and click "View graph" on an answer to see the retrieved subgraph.</div>
+        <div id="graph-empty" class="graph-empty">Ask a question, then open its graph.</div>
         <div class="graph-detail" id="graph-detail"></div>
       </div>
     </section>

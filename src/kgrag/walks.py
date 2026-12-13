@@ -92,7 +92,10 @@ def _template_text(
     for idx, node in enumerate(nodes):
         label = labels[idx]
         text = texts[idx]
-        line = f"{label}. {text}" if label else text
+        if label and text and text != label:
+            line = f"{label}. {text}"
+        else:
+            line = label or text
         if idx > 0:
             rel = relations[idx - 1] if idx - 1 < len(relations) else ""
             if rel:
@@ -231,6 +234,12 @@ def generate_walks(
                 )
             )
 
+    walks = [
+        walk
+        for walk in walks
+        if walk.depth != 0
+        or graph.nodes[walk.start_node].get("level") not in ("document", "chapter")
+    ]
     return walks
 
 

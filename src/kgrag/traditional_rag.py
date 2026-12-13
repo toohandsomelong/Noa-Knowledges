@@ -342,9 +342,17 @@ def _answer(
     context: str,
     chat: ChatModel,
     abstain_text: str,
+    temperature: float = 0.0,
+    seed: int | None = None,
+    num_predict: int = 512,
 ) -> str:
     messages = _build_prompt(question, context, abstain_text)
-    return chat.chat(messages, temperature=0.0, num_predict=512)
+    return chat.chat(
+        messages,
+        temperature=temperature,
+        num_predict=num_predict,
+        seed=seed,
+    )
 
 
 def answer_question(
@@ -356,9 +364,14 @@ def answer_question(
     top_k: int = 5,
     max_context_tokens: int = 4096,
     abstain_text: str = DEFAULT_ABSTAIN_TEXT,
+    index: ChunkIndex | None = None,
+    temperature: float = 0.0,
+    seed: int | None = None,
+    num_predict: int = 512,
 ) -> dict[str, Any]:
     """Answer a single question with one chat call over top-k chunks."""
-    index = load_chunk_index(index_dir)
+    if index is None:
+        index = load_chunk_index(index_dir)
     result = retrieve_chunks(
         question,
         index,
@@ -379,7 +392,15 @@ def answer_question(
             "retrieved_chunk_scores": {},
         }
 
-    answer = _answer(question, result["context"], chat, abstain_text)
+    answer = _answer(
+        question,
+        result["context"],
+        chat,
+        abstain_text,
+        temperature=temperature,
+        seed=seed,
+        num_predict=num_predict,
+    )
     abstained = answer.strip() == abstain_text.strip()
 
     return {

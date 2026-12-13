@@ -12,7 +12,9 @@ class ParserProfile:
 
     name: str
     default_namespace: str = "decision"
-    section_markers: dict[str, str] = field(default_factory=lambda: {"QUY CHẾ": "regulation"})
+    section_markers: dict[str, str] = field(
+        default_factory=lambda: {"QUY CHẾ": "regulation"}
+    )
     chapter_tokens: tuple[str, ...] = ("Chương", "CHƯƠNG")
     article_tokens: tuple[str, ...] = ("Điều",)
     clause_punctuation: tuple[str, ...] = (".", ":", ")")
@@ -69,6 +71,9 @@ class ParserProfile:
 
     def table_separator_re(self) -> re.Pattern[str]:
         return re.compile(r"^\|[-:\s|]+\|$")
+
+    def table_caption_re(self) -> re.Pattern[str]:
+        return re.compile(r"^Bảng\s+(\d+)[.:]\s*(.*)$")
 
     def structural_kinds(self) -> tuple[str, ...]:
         return ("chapter", "article", "clause", "point", "subpoint")

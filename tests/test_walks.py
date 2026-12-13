@@ -9,6 +9,7 @@ import pytest
 
 from kgrag.walks import (
     Walk,
+    _template_text,
     bfs_walks,
     compute_walk_stats,
     generate_walks,
@@ -54,31 +55,41 @@ def _graph_hash(graph):
 
 
 def test_bfs_includes_root_walk(simple_graph):
-    walks = bfs_walks(simple_graph, "a", max_depth=3, graph_hash=_graph_hash(simple_graph))
+    walks = bfs_walks(
+        simple_graph, "a", max_depth=3, graph_hash=_graph_hash(simple_graph)
+    )
     assert any(len(w.nodes) == 1 and w.nodes[0] == "a" for w in walks)
 
 
 def test_bfs_spanning_tree_one_path_per_node(simple_graph):
-    walks = bfs_walks(simple_graph, "a", max_depth=3, graph_hash=_graph_hash(simple_graph))
+    walks = bfs_walks(
+        simple_graph, "a", max_depth=3, graph_hash=_graph_hash(simple_graph)
+    )
     targets = [w.nodes[-1] for w in walks]
     assert sorted(targets) == sorted(set(targets))
     assert set(targets) == {"a", "b", "c"}
 
 
 def test_bfs_depth_limit(simple_graph):
-    walks = bfs_walks(simple_graph, "a", max_depth=1, graph_hash=_graph_hash(simple_graph))
+    walks = bfs_walks(
+        simple_graph, "a", max_depth=1, graph_hash=_graph_hash(simple_graph)
+    )
     assert all(len(w.nodes) <= 2 for w in walks)
     assert {w.nodes[-1] for w in walks} == {"a", "b"}
 
 
 def test_bfs_no_duplicate_targets(simple_graph):
-    walks = bfs_walks(simple_graph, "a", max_depth=3, graph_hash=_graph_hash(simple_graph))
+    walks = bfs_walks(
+        simple_graph, "a", max_depth=3, graph_hash=_graph_hash(simple_graph)
+    )
     ends = [w.nodes[-1] for w in walks]
     assert len(ends) == len(set(ends))
 
 
 def test_bfs_records_relation_labels(simple_graph):
-    walks = bfs_walks(simple_graph, "a", max_depth=2, graph_hash=_graph_hash(simple_graph))
+    walks = bfs_walks(
+        simple_graph, "a", max_depth=2, graph_hash=_graph_hash(simple_graph)
+    )
     long = next(w for w in walks if len(w.nodes) == 3)
     assert long.relations == ("contains", "contains")
 
@@ -86,7 +97,12 @@ def test_bfs_records_relation_labels(simple_graph):
 def test_random_walk_exact_length_with_cycle(cyclic_graph):
     rng = random.Random("42:a")
     walks = random_walks(
-        cyclic_graph, "a", num_walks=20, max_depth=3, rng=rng, graph_hash=_graph_hash(cyclic_graph)
+        cyclic_graph,
+        "a",
+        num_walks=20,
+        max_depth=3,
+        rng=rng,
+        graph_hash=_graph_hash(cyclic_graph),
     )
     assert all(len(w.nodes) == 4 for w in walks)
     assert all(len(w.nodes) - 1 == 3 for w in walks)
@@ -95,7 +111,12 @@ def test_random_walk_exact_length_with_cycle(cyclic_graph):
 def test_random_walk_revisits_allowed(cyclic_graph):
     rng = random.Random("7:a")
     walks = random_walks(
-        cyclic_graph, "a", num_walks=50, max_depth=4, rng=rng, graph_hash=_graph_hash(cyclic_graph)
+        cyclic_graph,
+        "a",
+        num_walks=50,
+        max_depth=4,
+        rng=rng,
+        graph_hash=_graph_hash(cyclic_graph),
     )
     revisits = [w for w in walks if len(set(w.nodes)) < len(w.nodes)]
     assert revisits, "expected at least one walk with a revisit in a cycle"
@@ -116,7 +137,12 @@ def test_random_walk_seed_reproducible(cyclic_graph):
 def test_random_walk_dead_end_stops_early(simple_graph):
     rng = random.Random(0)
     walks = random_walks(
-        simple_graph, "b", num_walks=5, max_depth=10, rng=rng, graph_hash=_graph_hash(simple_graph)
+        simple_graph,
+        "b",
+        num_walks=5,
+        max_depth=10,
+        rng=rng,
+        graph_hash=_graph_hash(simple_graph),
     )
     for walk in walks:
         assert len(walk.nodes) <= 3
@@ -207,3 +233,50 @@ def graph():
     text = load_source_text()
     result = parse_regulation(text)
     return build_structural_graph(result.units)
+
+
+def test_template_text_dedupes_label_and_handles_empty_text():
+    assert _template_text(["a"], [], ["QUY ĐỊNH CHUNG"], ["QUY ĐỊNH CHUNG"]) == (
+        "QUY ĐỊNH CHUNG"
+    )
+    assert _template_text(["a"], [], ["Điều 1"], [""]) == "Điều 1"
+    assert _template_text(["a"], [], ["Điều 1"], ["Nội dung"]) == "Điều 1. Nội dung"
+
+
+def test_generate_walks_skips_trivial_document_chapter_starts():
+    graph = nx.MultiDiGraph()
+    graph.add_node("doc", level="document", title="doc", text="doc", citation_label="")
+    graph.add_node(
+        "chap", level="chapter", title="Chap", text="Chap", citation_label=""
+    )
+    graph.add_node(
+        "art",
+        level="article",
+        title="Article",
+        text="Article body",
+        citation_label="Điều 1",
+    )
+    graph.add_edge("doc", "chap", relation="contains")
+    graph.add_edge("chap", "art", relation="contains")
+
+    walks = generate_walks(graph, bfs_depth=1, strategy="bfs")
+    assert not any(
+        walk.depth == 0 and walk.start_node in ("doc", "chap") for walk in walks
+    )
+    assert any(walk.start_node == "art" for walk in walks)
+
+
+def test_real_walk_table_rows_include_headers(graph):
+    walks = generate_walks(graph, bfs_depth=3, strategy="bfs")
+    for walk in walks:
+        for node, text in zip(walk.nodes, walk.node_texts):
+            if graph.nodes[node].get("level") == "table":
+                assert text.strip()
+    assert not any(
+        walk.depth == 0
+        and graph.nodes[walk.start_node].get("level") in ("document", "chapter")
+        for walk in walks
+    )
+    row_walk = next(walk for walk in walks if walk.nodes[-1].endswith(":bang-3:hang-1"))
+    assert "Thang điểm 4" in row_walk.template_text
+    assert "Điểm chữ: A" in row_walk.template_text

@@ -41,15 +41,25 @@ def test_no_duplicate_ids(parsed):
 
 
 def test_decision_and_regulation_namespaced(parsed):
-    decision = [u for u in parsed.units if u.level == "article" and u.id.startswith("decision:")]
-    regulation = [u for u in parsed.units if u.level == "article" and u.id.startswith("regulation:")]
+    decision = [
+        u for u in parsed.units if u.level == "article" and u.id.startswith("decision:")
+    ]
+    regulation = [
+        u
+        for u in parsed.units
+        if u.level == "article" and u.id.startswith("regulation:")
+    ]
     assert len(decision) == 3
     assert len(regulation) == 32
 
 
 def test_article_13_exists(parsed):
     art13 = next(
-        (u for u in parsed.units if u.level == "article" and u.metadata.get("article_number") == "13"),
+        (
+            u
+            for u in parsed.units
+            if u.level == "article" and u.metadata.get("article_number") == "13"
+        ),
         None,
     )
     assert art13 is not None
@@ -58,10 +68,13 @@ def test_article_13_exists(parsed):
 
 def test_article_13_has_clauses_points_and_table(parsed):
     art13 = next(
-        u for u in parsed.units
+        u
+        for u in parsed.units
         if u.level == "article" and u.metadata.get("article_number") == "13"
     )
-    descendants = [u for u in parsed.units if u.parent_id and u.parent_id.startswith(art13.id)]
+    descendants = [
+        u for u in parsed.units if u.parent_id and u.parent_id.startswith(art13.id)
+    ]
     clauses = [u for u in descendants if u.level == "clause"]
     points = [u for u in descendants if u.level == "point"]
     table_rows = [u for u in descendants if u.level == "table_row"]
@@ -73,7 +86,11 @@ def test_article_13_has_clauses_points_and_table(parsed):
 
 def test_article_18_exists(parsed):
     art18 = next(
-        (u for u in parsed.units if u.level == "article" and u.metadata.get("article_number") == "18"),
+        (
+            u
+            for u in parsed.units
+            if u.level == "article" and u.metadata.get("article_number") == "18"
+        ),
         None,
     )
     assert art18 is not None
@@ -82,10 +99,13 @@ def test_article_18_exists(parsed):
 
 def test_article_18_has_clauses_and_points(parsed):
     art18 = next(
-        u for u in parsed.units
+        u
+        for u in parsed.units
         if u.level == "article" and u.metadata.get("article_number") == "18"
     )
-    descendants = [u for u in parsed.units if u.parent_id and u.parent_id.startswith(art18.id)]
+    descendants = [
+        u for u in parsed.units if u.parent_id and u.parent_id.startswith(art18.id)
+    ]
     clauses = [u for u in descendants if u.level == "clause"]
     points = [u for u in descendants if u.level == "point"]
     assert len(clauses) >= 4
@@ -102,12 +122,16 @@ def test_table_rows_preserve_cells(parsed):
 
 def test_context_text_contains_ancestors(parsed):
     art13 = next(
-        u for u in parsed.units
+        u
+        for u in parsed.units
         if u.level == "article" and u.metadata.get("article_number") == "13"
     )
     clause3 = next(
-        u for u in parsed.units
-        if u.parent_id == art13.id and u.level == "clause" and u.metadata.get("clause_number") == "3"
+        u
+        for u in parsed.units
+        if u.parent_id == art13.id
+        and u.level == "clause"
+        and u.metadata.get("clause_number") == "3"
     )
     assert art13.title in clause3.context_text
     assert clause3.text in clause3.context_text
@@ -115,7 +139,11 @@ def test_context_text_contains_ancestors(parsed):
 
 def test_multi_line_clause_span_is_not_single_line(parsed):
     multi = next(
-        (u for u in parsed.units if u.level == "clause" and u.source_span.end_line > u.source_span.start_line),
+        (
+            u
+            for u in parsed.units
+            if u.level == "clause" and u.source_span.end_line > u.source_span.start_line
+        ),
         None,
     )
     assert multi is not None
@@ -207,10 +235,11 @@ def test_decision_article_points_are_parsed():
     ]
     assert [point.metadata["point_letter"] for point in points] == ["a", "b"]
     assert not any(
-        "line 29" in warning or "line 30" in warning
+        f"line {line_no}" in warning
         for warning in result.metadata["warnings"]
+        for line_no in (29, 30, 35, 36, 37)
     )
-    assert any("line 37" in warning for warning in result.metadata["warnings"])
+    assert any(unit.level == "signature" for unit in result.units)
 
 
 def test_citation_labels_reset_between_articles(parsed):
@@ -220,7 +249,9 @@ def test_citation_labels_reset_between_articles(parsed):
 
 
 def test_citation_labels_for_clause_and_point(parsed):
-    article = next(unit for unit in parsed.units if unit.id == "regulation:chuong-i:dieu-2")
+    article = next(
+        unit for unit in parsed.units if unit.id == "regulation:chuong-i:dieu-2"
+    )
     clause = next(
         unit
         for unit in parsed.units
@@ -328,9 +359,20 @@ def test_alternate_punctuation_styles():
 
 
 def test_strict_mode_records_warnings():
-    result = parse_regulation(load_source_text(), strict=True)
+    text = "\n".join(
+        [
+            "Điều 1. Tiêu đề",
+            "1. Khoản một.",
+            "- Mục không hợp lệ trong ngữ cảnh này.",
+        ]
+    )
+    result = parse_regulation(text, strict=True)
     assert result.metadata["warnings"]
-    assert any("line 37" in w for w in result.metadata["warnings"])
+    assert any("line 3" in warning for warning in result.metadata["warnings"])
+
+
+def test_strict_mode_has_no_signature_warnings(parsed):
+    assert parsed.metadata["warnings"] == []
 
 
 def test_strict_mode_disabled_allows_continuations():
@@ -348,6 +390,92 @@ def test_table_ownership(parsed):
         assert parent.level == "table"
     for table in tables:
         assert table.parent_id is not None
+
+
+def test_table_unit_contains_header_row(parsed):
+    table = next(
+        unit
+        for unit in parsed.units
+        if unit.id == "regulation:chuong-iii:dieu-13:khoan-3:diem-a:bang-3"
+    )
+    assert table.text == "| Điểm chữ | Thang điểm 4 | Thang điểm 10 | Xếp loại |"
+    assert table.metadata["header_cells"] == [
+        "Điểm chữ",
+        "Thang điểm 4",
+        "Thang điểm 10",
+        "Xếp loại",
+    ]
+    assert table.metadata["table_number"] == "3"
+    assert table.metadata["caption"] == "Bảng 3. Quy đổi điểm chữ"
+
+
+def test_table_row_text_uses_header_labels(parsed):
+    row = next(
+        unit
+        for unit in parsed.units
+        if unit.id == "regulation:chuong-iii:dieu-13:khoan-3:diem-a:bang-3:hang-1"
+    )
+    assert row.text == (
+        "Điểm chữ: A | Thang điểm 4: 4,0 | Thang điểm 10: 8,5 - 10,0 | Xếp loại: Đạt"
+    )
+    assert row.metadata["cells"] == ["A", "4,0", "8,5 - 10,0", "Đạt"]
+
+
+def test_table_and_row_citation_labels_include_table_number(parsed):
+    table = next(
+        unit
+        for unit in parsed.units
+        if unit.id == "regulation:chuong-iii:dieu-13:khoan-3:diem-a:bang-3"
+    )
+    row = next(
+        unit
+        for unit in parsed.units
+        if unit.id == "regulation:chuong-iii:dieu-13:khoan-3:diem-a:bang-3:hang-1"
+    )
+    assert table.citation_label == "Điều 13 khoản 3 điểm a – Bảng 3"
+    assert row.citation_label == "Điều 13 khoản 3 điểm a – Bảng 3, hàng 1"
+
+
+def test_signature_unit_captures_decision_tail(parsed):
+    signature = next(unit for unit in parsed.units if unit.level == "signature")
+    assert signature.id == "decision:signature"
+    assert signature.parent_id == "decision"
+    assert "Nơi nhận:" in signature.text
+    assert "PGS. TS. Nguyễn Tất Toàn" in signature.text
+    assert "---" not in signature.text
+
+
+def test_decision_article_3_excludes_signature_and_duplicate_header(parsed):
+    article = next(unit for unit in parsed.units if unit.id == "decision:dieu-3")
+    assert article.text.endswith("thi hành Quyết định này.")
+    assert "Nơi nhận" not in article.text
+    assert "CỘNG HÒA XÃ HỘI" not in article.text
+    assert "---" not in article.text
+
+
+def test_preamble_preserves_line_breaks(parsed):
+    preamble = next(unit for unit in parsed.units if unit.id == "decision:preamble")
+    lines = preamble.text.splitlines()
+    assert lines[0] == "BỘ GIÁO DỤC VÀ ĐÀO TẠO"
+    assert "Số: 3201/QĐ-ĐHNL" in lines
+
+
+def test_regulation_preamble_contains_repeated_header(parsed):
+    preamble = next(unit for unit in parsed.units if unit.id == "regulation:preamble")
+    assert preamble.text.startswith("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM")
+
+
+def test_subpoint_ids_are_ordinal(parsed):
+    subpoints = [unit for unit in parsed.units if unit.level == "subpoint"]
+    assert subpoints
+    assert all("dong" not in unit.id for unit in subpoints)
+    point_id = "regulation:chuong-ii:dieu-9:khoan-4:diem-b"
+    children = [unit for unit in subpoints if unit.parent_id == point_id]
+    assert [unit.id.rsplit(":", 1)[-1] for unit in children] == [
+        "muc-1",
+        "muc-2",
+        "muc-3",
+    ]
 
 
 def test_citation_labels(parsed):

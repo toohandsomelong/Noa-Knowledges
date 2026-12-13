@@ -150,7 +150,7 @@ def _clean_node_text(text: str) -> str:
     if "|" in cleaned:
         cleaned = cleaned.strip("|").strip()
         parts = [part.strip() for part in cleaned.split("|") if part.strip()]
-        cleaned = ", ".join(parts)
+        cleaned = "; ".join(parts)
     return cleaned
 
 

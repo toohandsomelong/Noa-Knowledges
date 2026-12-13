@@ -28,7 +28,6 @@ const composer = document.getElementById("composer");
 const input = document.getElementById("input");
 const status = document.getElementById("status");
 const statusText = document.getElementById("status-text");
-const headerCounter = document.getElementById("header-counter");
 const navChat = document.getElementById("nav-chat");
 const navSettings = document.getElementById("nav-settings");
 const navGraph = document.getElementById("nav-graph");
@@ -73,13 +72,8 @@ const resetSettingsBtn = document.getElementById("reset-settings");
 let settings = loadSettings();
 let isAsking = false;
 let isApplying = false;
-let messageCount = 0;
 let cy = null;
 let currentGraphResult = null;
-
-function updateCounter() {
-  headerCounter.textContent = String(messageCount).padStart(2, "0");
-}
 
 function escapeHtml(text) {
   return text
@@ -276,7 +270,7 @@ function renderSources(result) {
   const nodes = nodeIds.map((id) => `<li>${escapeHtml(id)}</li>`).join("");
   const walks = walkIds.map((id) => `<li>${escapeHtml(id)}</li>`).join("");
   let html = '<details class="sources"><summary>';
-  html += `Sources / ${nodeIds.length} nodes / ${walkIds.length} walks`;
+  html += `Sources (${nodeIds.length} nodes, ${walkIds.length} walks)`;
   html += "</summary>";
   if (nodeIds.length) {
     html += `<div class="source-group">Nodes</div><ul>${nodes}</ul>`;
@@ -320,8 +314,8 @@ function renderBubble(bubble) {
   const walkCount = (result.walk_ids || []).length;
   bubble.classList.toggle("abstained", result.abstained);
   bubble.classList.toggle("error", false);
-  bubble.querySelector(".bubble-tag").textContent = result.abstained ? "Abstained" : "Response";
-  bubble.querySelector(".bubble-meta").textContent = `NODES ${nodeCount} / WALKS ${walkCount}`;
+  bubble.querySelector(".bubble-tag").textContent = result.abstained ? "No answer" : "";
+  bubble.querySelector(".bubble-meta").textContent = `${nodeCount} nodes · ${walkCount} walks`;
   bubble.querySelector(".answer").innerHTML = escapeHtml(result.answer).replace(/\n/g, "<br>");
   bubble.querySelector(".sources-container").innerHTML = renderSources(result);
   updateVersionNav(bubble);
@@ -334,7 +328,7 @@ function setBubbleLoading(bubble, loading) {
     btn.disabled = loading;
   });
   if (loading) {
-    bubble.querySelector(".bubble-tag").textContent = "Answering";
+    bubble.querySelector(".bubble-tag").textContent = "";
     bubble.querySelector(".bubble-meta").textContent = "";
     bubble.querySelector(".answer").textContent = "Đang trả lời...";
     bubble.querySelector(".sources-container").innerHTML = "";
@@ -356,7 +350,7 @@ function createBotBubble(question, result) {
   bubble.className = `bubble bot ${result.abstained ? "abstained" : ""}`;
   bubble.innerHTML = `
     <div class="bubble-head">
-      <span class="bubble-tag">Response</span>
+      <span class="bubble-tag"></span>
       <span class="bubble-meta"></span>
     </div>
     <div class="answer"></div>
@@ -472,7 +466,7 @@ async function streamAnswer(question, bubble, reCache) {
         if (parsed.event === "token") {
           answer += parsed.data;
           bubble.classList.remove("loading");
-          bubble.querySelector(".bubble-tag").textContent = "Response";
+          bubble.querySelector(".bubble-tag").textContent = "";
           bubble.querySelector(".answer").innerHTML = escapeHtml(answer).replace(/\n/g, "<br>");
           maybeScroll();
         } else if (parsed.event === "done") {
@@ -548,8 +542,6 @@ composer.addEventListener("submit", (event) => {
     return;
   }
   appendUser(text);
-  messageCount += 1;
-  updateCounter();
   input.value = "";
   input.rows = 1;
   input.style.height = "auto";
@@ -629,14 +621,14 @@ async function checkHealth() {
     if (response.ok) {
       status.className = "status ok";
       status.title = "Connected";
-      statusText.textContent = "LINK / ONLINE";
+      statusText.textContent = "Online";
     } else {
       throw new Error("bad status");
     }
   } catch {
     status.className = "status down";
     status.title = "Disconnected";
-    statusText.textContent = "LINK / OFFLINE";
+    statusText.textContent = "Offline";
   }
 }
 
@@ -724,7 +716,7 @@ function renderGraph(result) {
     graphEmpty.style.display = "flex";
     cyContainer.style.display = "none";
     graphDetail.innerHTML = "";
-    graphStats.textContent = "NO DATA";
+    graphStats.textContent = "No data";
     graphQuery.textContent = "";
     return;
   }
@@ -811,14 +803,14 @@ function renderGraph(result) {
   const nodeCount = result.graph.nodes.length;
   const edgeCount = result.graph.edges.length;
   const walkCount = (result.walk_ids || []).length;
-  graphStats.textContent = `${nodeCount} NODES / ${edgeCount} EDGES / ${walkCount} WALKS`;
+  graphStats.textContent = `${nodeCount} nodes · ${edgeCount} edges · ${walkCount} walks`;
 }
 
 function showNodeDetail(node) {
   const data = node.data();
   const lines = [
     `<strong>${escapeHtml(data.label)}</strong>`,
-    `<span class="detail-meta">${escapeHtml(data.level || "node")} / score ${Number(data.score || 0).toFixed(3)}</span>`,
+    `<span class="detail-meta">Score ${Number(data.score || 0).toFixed(3)}</span>`,
   ];
   if (data.text) {
     lines.push(`<p class="detail-text">${escapeHtml(data.text)}</p>`);

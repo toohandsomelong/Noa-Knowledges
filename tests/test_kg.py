@@ -24,7 +24,9 @@ def parsed():
     return parse_regulation(load_source_text())
 
 
-def _has_reference(graph: nx.MultiDiGraph, source: str, target: str, kind: str, target_value: str) -> bool:
+def _has_reference(
+    graph: nx.MultiDiGraph, source: str, target: str, kind: str, target_value: str
+) -> bool:
     if not graph.has_edge(source, target):
         return False
     return any(
@@ -57,9 +59,7 @@ def test_node_attributes_preserved(graph):
 def test_parent_child_edges(graph, parsed):
     expected_edges = {(u.parent_id, u.id) for u in parsed.units if u.parent_id}
     actual_edges = {
-        (s, t)
-        for s, t, d in graph.edges(data=True)
-        if d.get("relation") == "contains"
+        (s, t) for s, t, d in graph.edges(data=True) if d.get("relation") == "contains"
     }
     assert actual_edges == expected_edges
 
@@ -103,7 +103,7 @@ def test_cross_article_point_reference_resolves(graph):
 
 
 def test_reference_stays_within_namespace(graph):
-    assert _has_reference(graph, "decision:dieu-3", "decision:dieu-3", "dieu", "3")
+    assert _has_reference(graph, "decision:signature", "decision:dieu-3", "dieu", "3")
 
 
 def test_dangling_muc_reference_marked(graph):
@@ -115,7 +115,9 @@ def test_dangling_muc_reference_marked(graph):
     ref_edges = [
         (s, t, d)
         for s, t, d in graph.edges(data=True)
-        if s == node and d.get("relation") == "references" and d.get("ref_kind") == "muc"
+        if s == node
+        and d.get("relation") == "references"
+        and d.get("ref_kind") == "muc"
     ]
     assert not ref_edges
 

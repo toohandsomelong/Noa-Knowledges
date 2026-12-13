@@ -244,6 +244,13 @@ def parse_regulation(
     preamble_lines: list[str] = []
     preamble_span: SourceSpan | None = None
     warnings: list[str] = []
+    table_caption: dict[str, Any] | None = None
+    in_tail = False
+    tail_lines: list[str] = []
+    tail_span: SourceSpan | None = None
+    awaiting_next_document = False
+    next_preamble_lines: list[str] = []
+    next_preamble_span: SourceSpan | None = None
 
     def _next_order(parent_id: str | None, level: str) -> int:
         key = (parent_id, level)
@@ -301,6 +308,7 @@ def parse_regulation(
         parent: DocumentUnit | None = None,
         extra_id_parts: Sequence[str] = (),
         level_meta: dict[str, Any] | None = None,
+        id_order_prefix: str | None = None,
     ) -> DocumentUnit:
         nonlocal in_table, table_unit
         if in_table and level not in ("table", "table_row"):
@@ -318,6 +326,8 @@ def parse_regulation(
             id_parts = parent.id.split(":")
         id_parts = list(id_parts)
         id_parts.extend(extra_id_parts)
+        if id_order_prefix is not None:
+            id_parts.append(f"{id_order_prefix}-{order}")
         unit_id = ":".join(id_parts)
 
         span = SourceSpan(
@@ -371,9 +381,10 @@ def parse_regulation(
         )
 
     def _flush_preamble() -> None:
+        nonlocal preamble_span
         if not preamble_lines:
             return
-        text = " ".join(preamble_lines).strip()
+        text = "\n".join(preamble_lines).strip()
         span = preamble_span or SourceSpan(1, 1)
         doc_root = _get_document_root(prefix)
         units.append(
@@ -396,6 +407,36 @@ def parse_regulation(
             )
         )
         preamble_lines.clear()
+        preamble_span = None
+
+    def _flush_signature() -> None:
+        nonlocal tail_span
+        if not tail_lines:
+            return
+        text = "\n".join(tail_lines).strip()
+        span = tail_span or SourceSpan(1, 1)
+        doc_root = _get_document_root(prefix)
+        units.append(
+            DocumentUnit(
+                id=f"{prefix}:signature",
+                document_id=document_id,
+                level="signature",
+                parent_id=doc_root.id,
+                title="Nơi nhận và ký",
+                text=text,
+                context_text=text,
+                order=_next_order(doc_root.id, "signature"),
+                source_span=span,
+                source_file=source_file,
+                source_format=source_format,
+                source_hash=source_hash,
+                raw_text=text,
+                citation_label="",
+                metadata={},
+            )
+        )
+        tail_lines.clear()
+        tail_span = None
 
     def _create_chapter(
         number: str,
@@ -422,9 +463,15 @@ def parse_regulation(
         if pending_chapter is not None and stripped:
             appearance = _structural_appearance(line, profile)
             if appearance in ("section", "chapter", "article"):
-                _create_chapter(pending_chapter["number"], pending_chapter["number"], pending_chapter["line"])
+                _create_chapter(
+                    pending_chapter["number"],
+                    pending_chapter["number"],
+                    pending_chapter["line"],
+                )
             else:
-                _create_chapter(pending_chapter["number"], stripped, pending_chapter["line"])
+                _create_chapter(
+                    pending_chapter["number"], stripped, pending_chapter["line"]
+                )
             pending_chapter = None
             if appearance in ("section", "chapter", "article"):
                 pass
@@ -433,7 +480,60 @@ def parse_regulation(
 
         token = _detect_token(line, profile, _current_rank())
 
+        if in_tail:
+            is_separator = re.match(r"^-{3,}\s*$", stripped) is not None
+            if token is None and not is_separator:
+                if stripped:
+                    tail_lines.append(stripped)
+                continue
+            _flush_signature()
+            in_tail = False
+            if is_separator:
+                awaiting_next_document = True
+                stack.clear()
+                continue
+
+        if awaiting_next_document:
+            if token is None:
+                if stripped:
+                    next_preamble_lines.append(stripped)
+                    if next_preamble_span is None:
+                        next_preamble_span = SourceSpan(line.line_no, line.line_no)
+                continue
+            if token.kind == "section":
+                _close_table()
+                stack.clear()
+                prefix = token.value
+                _get_document_root(prefix)
+                preamble_lines[:0] = next_preamble_lines
+                preamble_span = next_preamble_span or preamble_span
+                next_preamble_lines.clear()
+                next_preamble_span = None
+                awaiting_next_document = False
+                continue
+            preamble_lines[:0] = next_preamble_lines
+            preamble_span = next_preamble_span or preamble_span
+            next_preamble_lines.clear()
+            next_preamble_span = None
+            awaiting_next_document = False
+
+        if token is not None and token.kind != "table":
+            table_caption = None
+
         if token is None:
+            if re.match(r"^Nơi nhận\s*:\s*$", stripped):
+                _flush_preamble()
+                _close_table()
+                stack.clear()
+                in_tail = True
+                tail_lines = [stripped]
+                tail_span = SourceSpan(line.line_no, line.line_no)
+                continue
+            caption_match = profile.table_caption_re().match(stripped)
+            if caption_match:
+                table_caption = {"number": caption_match.group(1), "text": stripped}
+            elif stripped:
+                table_caption = None
             appearance = _structural_appearance(line, profile)
             if appearance and strict:
                 warnings.append(
@@ -501,7 +601,7 @@ def parse_regulation(
                 title="",
                 text=token.text,
                 line=token.line,
-                extra_id_parts=[f"muc-{_slug(token.text[:40])}-dong{token.line.line_no}"],
+                id_order_prefix="muc",
             )
             continue
 
@@ -510,35 +610,55 @@ def parse_regulation(
                 continue
             if not in_table:
                 _close_table()
+                header_cells = [cell.strip() for cell in stripped.split("|")[1:-1]]
+                caption = table_caption or {}
                 table_unit = _add_unit(
                     level="table",
-                    title="",
-                    text="",
+                    title=caption.get("text", ""),
+                    text=stripped,
                     line=token.line,
                     extra_id_parts=[f"bang-{_next_order(None, 'table')}"],
                 )
                 table_unit.metadata["header"] = stripped
+                table_unit.metadata["header_cells"] = header_cells
+                table_unit.metadata["table_number"] = caption.get(
+                    "number", table_unit.id.rsplit(":bang-", 1)[-1]
+                )
+                if caption.get("text"):
+                    table_unit.metadata["caption"] = caption["text"]
+                table_caption = None
                 in_table = True
             else:
                 if table_unit is None:
                     continue
+                header_cells = table_unit.metadata.get("header_cells", [])
+                cells = [cell.strip() for cell in stripped.split("|")[1:-1]]
+                parts = []
+                for idx, cell in enumerate(cells):
+                    header = header_cells[idx] if idx < len(header_cells) else ""
+                    parts.append(f"{header}: {cell}" if header else cell)
                 row_index = len([u for u in units if u.parent_id == table_unit.id]) + 1
                 row = _add_unit(
                     level="table_row",
                     title="",
-                    text=stripped,
+                    text=" | ".join(parts),
                     line=token.line,
                     parent=table_unit,
                     extra_id_parts=[f"hang-{row_index}"],
                 )
-                row.metadata["cells"] = [cell.strip() for cell in stripped.split("|")[1:-1]]
+                row.metadata["cells"] = cells
+                row.metadata["header_cells"] = header_cells
             continue
 
     _flush_preamble()
     _close_table()
 
     if pending_chapter is not None:
-        _create_chapter(pending_chapter["number"], pending_chapter["number"], pending_chapter["line"])
+        _create_chapter(
+            pending_chapter["number"],
+            pending_chapter["number"],
+            pending_chapter["line"],
+        )
 
     _build_context_text(units)
     _enrich_metadata(units, profile)
@@ -596,7 +716,7 @@ def _enrich_metadata(units: list[DocumentUnit], profile: ParserProfile) -> None:
     clause_number = ""
     point_letter = ""
     for unit in units:
-        if unit.level in ("document", "preamble", "chapter"):
+        if unit.level in ("document", "preamble", "chapter", "signature"):
             article_number = ""
             clause_number = ""
             point_letter = ""
@@ -648,12 +768,30 @@ def _enrich_metadata(units: list[DocumentUnit], profile: ParserProfile) -> None:
             if nearest:
                 unit.citation_label = nearest.citation_label
 
+        if unit.level in ("table", "table_row"):
+            table = (
+                unit
+                if unit.level == "table"
+                else (by_id.get(unit.parent_id) if unit.parent_id else None)
+            )
+            table_number = table.metadata.get("table_number") if table else ""
+            if table_number:
+                suffix = "" if unit.level == "table" else f", hàng {unit.order}"
+                base = unit.citation_label
+                unit.citation_label = (
+                    f"{base} – Bảng {table_number}{suffix}"
+                    if base
+                    else f"Bảng {table_number}{suffix}"
+                )
+
 
 def _closure_for_articles(units: list[DocumentUnit], article_ids: set[str]) -> set[str]:
     by_id = {u.id: u for u in units}
     keep: set[str] = set()
     article_units = [
-        u for u in units if u.level == "article" and u.metadata.get("article_number") in article_ids
+        u
+        for u in units
+        if u.level == "article" and u.metadata.get("article_number") in article_ids
     ]
     for article in article_units:
         for unit in units:
