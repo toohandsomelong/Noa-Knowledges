@@ -113,6 +113,7 @@ def test_ollama_chat_payload(monkeypatch):
     assert payload["model"] == "m"
     assert payload["messages"] == messages
     assert payload["stream"] is False
+    assert payload["keep_alive"] == -1
     assert payload["options"]["temperature"] == 0.5
     assert payload["options"]["seed"] == 7
 
@@ -186,6 +187,7 @@ def test_ollama_chat_stream(monkeypatch):
     assert chunks == ["Hel", "lo"]
     assert calls[0]["stream"] is True
     assert calls[0]["json"]["stream"] is True
+    assert calls[0]["json"]["keep_alive"] == -1
     assert calls[0]["json"]["options"]["seed"] == 7
 
 

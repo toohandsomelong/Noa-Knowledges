@@ -106,7 +106,6 @@ def _build_trace(
     walk_lookup: dict[str, Walk],
     max_context_tokens: int,
 ) -> dict[str, Any]:
-    """Build a serializable trace of the retrieval step."""
     nodes = [
         {
             "node_id": node["node_id"],

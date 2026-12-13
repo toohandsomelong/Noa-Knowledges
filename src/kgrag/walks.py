@@ -244,7 +244,6 @@ def generate_walks(
 
 
 def compute_walk_stats(walks: list[Walk]) -> dict[str, Any]:
-    """Compute summary statistics for generated walks."""
     lengths = [len(w.nodes) for w in walks]
     strategies = Counter(w.strategy for w in walks)
     depths = Counter(w.depth for w in walks)
@@ -261,7 +260,6 @@ def compute_walk_stats(walks: list[Walk]) -> dict[str, Any]:
 
 
 def save_walks(walks: list[Walk], path: str | Path) -> None:
-    """Persist walks as JSONL."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as handle:
@@ -271,7 +269,6 @@ def save_walks(walks: list[Walk], path: str | Path) -> None:
 
 
 def load_walks(path: str | Path) -> list[Walk]:
-    """Load walks from JSONL."""
     path = Path(path)
     walks: list[Walk] = []
     with path.open("r", encoding="utf-8") as handle:

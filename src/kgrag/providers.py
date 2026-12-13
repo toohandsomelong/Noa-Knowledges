@@ -16,16 +16,12 @@ DEFAULT_DEEPSEEK_URL = "https://api.deepseek.com"
 
 
 class Embedder(ABC):
-    """Protocol for embedding providers."""
-
     @abstractmethod
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """Return one embedding vector per input text."""
 
 
 class ChatModel(ABC):
-    """Protocol for chat completion providers."""
-
     @abstractmethod
     def chat(
         self,
@@ -85,8 +81,6 @@ def _with_retry(
 
 
 class OllamaEmbedder(Embedder):
-    """Embedding client for a local Ollama server."""
-
     def __init__(
         self,
         model: str = DEFAULT_EMBED_MODEL,
@@ -146,8 +140,6 @@ class OllamaEmbedder(Embedder):
 
 
 class OllamaChat(ChatModel):
-    """Chat client for a local Ollama server."""
-
     def __init__(
         self,
         model: str = DEFAULT_CHAT_MODEL,
@@ -182,6 +174,7 @@ class OllamaChat(ChatModel):
                 "model": self.model,
                 "messages": messages,
                 "stream": False,
+                "keep_alive": -1,
                 "options": options,
             }
             if format is not None:
@@ -228,6 +221,7 @@ class OllamaChat(ChatModel):
                 "model": self.model,
                 "messages": messages,
                 "stream": True,
+                "keep_alive": -1,
                 "options": options,
             }
             if format is not None:
@@ -259,8 +253,6 @@ class OllamaChat(ChatModel):
 
 
 class _RateLimiter:
-    """Very simple fixed-interval rate limiter."""
-
     def __init__(self, max_per_minute: int):
         self.interval = 60.0 / max_per_minute if max_per_minute > 0 else 0.0
         self._last_call = 0.0
@@ -274,8 +266,6 @@ class _RateLimiter:
 
 
 class CloudflareChat(ChatModel):
-    """Chat client for Cloudflare Workers AI (OpenAI-compatible endpoint)."""
-
     def __init__(
         self,
         model: str,
@@ -361,8 +351,6 @@ class CloudflareChat(ChatModel):
 
 
 class DeepSeekChat(ChatModel):
-    """Chat client for DeepSeek (OpenAI-compatible endpoint)."""
-
     def __init__(
         self,
         model: str,
@@ -438,8 +426,6 @@ class DeepSeekChat(ChatModel):
 
 
 class FakeEmbedder(Embedder):
-    """Deterministic embedder for tests."""
-
     def __init__(self, dim: int = 8, **kwargs: Any):
         self.dim = dim
 
@@ -456,8 +442,6 @@ class FakeEmbedder(Embedder):
 
 
 class FakeChat(ChatModel):
-    """Deterministic chat model for tests."""
-
     def __init__(self, response: str = "Fake answer"):
         self.response = response
         self.calls: list[list[dict[str, str]]] = []

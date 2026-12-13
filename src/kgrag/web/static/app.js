@@ -65,13 +65,34 @@ const maxOutputTokensValue = document.getElementById("max-output-tokens-value");
 
 const clearCacheBtn = document.getElementById("clear-cache");
 const cacheStatus = document.getElementById("cache-status");
-const reindexBtn = document.getElementById("reindex");
-const reindexStatus = document.getElementById("reindex-status");
+const rebuildKgBtn = document.getElementById("rebuild-kg");
+const rebuildKgRowStatus = document.getElementById("rebuild-kg-row-status");
+const rebuildKgModal = document.getElementById("rebuild-kg-modal");
+const rebuildKgClose = document.getElementById("rebuild-kg-close");
+const rebuildKgCancel = document.getElementById("rebuild-kg-cancel");
+const rebuildKgStart = document.getElementById("rebuild-kg-start");
+const rebuildKgExport = document.getElementById("rebuild-kg-export");
+const rebuildKgGraph = document.getElementById("rebuild-kg-graph");
+const rebuildKgVerbalize = document.getElementById("rebuild-kg-verbalize");
+const rebuildKgIndex = document.getElementById("rebuild-kg-index");
+const rebuildKgWalkType = document.getElementById("rebuild-kg-walk-type");
+const rebuildKgIndexMode = document.getElementById("rebuild-kg-index-mode");
+const rebuildKgProvider = document.getElementById("rebuild-kg-provider");
+const rebuildKgStatus = document.getElementById("rebuild-kg-status");
+const rebuildKgResults = document.getElementById("rebuild-kg-results");
+const artifactStatusChip = document.getElementById("artifact-status-chip");
+const artifactStatusWord = document.getElementById("artifact-status-word");
+const artifactGraph = document.getElementById("artifact-graph");
+const artifactWalks = document.getElementById("artifact-walks");
+const artifactIndex = document.getElementById("artifact-index");
+const artifactVerbal = document.getElementById("artifact-verbal");
+const artifactVerbalRow = document.getElementById("artifact-verbal-row");
 const resetSettingsBtn = document.getElementById("reset-settings");
 
 let settings = loadSettings();
 let isAsking = false;
 let isApplying = false;
+let isRebuildKgRunning = false;
 let cy = null;
 let currentGraphResult = null;
 
@@ -200,36 +221,201 @@ async function clearCache() {
   }
 }
 
-async function reindex() {
-  if (!window.confirm("Regenerate walks and FAISS index from the graph? This can take a few minutes.")) {
+function selectedRebuildKgSteps() {
+  return [
+    rebuildKgExport.checked ? "export-docs" : null,
+    rebuildKgGraph.checked ? "rebuild-graph" : null,
+    rebuildKgVerbalize.checked ? "verbalize" : null,
+    rebuildKgIndex.checked ? "build-index" : null,
+  ].filter(Boolean);
+}
+
+function updateRebuildKgControls() {
+  const hasSteps = selectedRebuildKgSteps().length > 0;
+  rebuildKgStart.disabled = !hasSteps || isRebuildKgRunning;
+  rebuildKgProvider.disabled = !rebuildKgVerbalize.checked || isRebuildKgRunning;
+  rebuildKgIndexMode.disabled = !rebuildKgIndex.checked || isRebuildKgRunning;
+}
+
+function setRebuildKgBusy(busy) {
+  isRebuildKgRunning = busy;
+  rebuildKgBtn.disabled = busy;
+  for (const input of [
+    rebuildKgExport,
+    rebuildKgGraph,
+    rebuildKgVerbalize,
+    rebuildKgIndex,
+    rebuildKgWalkType,
+    rebuildKgIndexMode,
+    rebuildKgProvider,
+  ]) {
+    input.disabled = busy;
+  }
+  rebuildKgStart.textContent = busy ? "Running..." : "Rebuild";
+  updateRebuildKgControls();
+}
+
+function openRebuildKgModal() {
+  rebuildKgWalkType.value = settings.walkType;
+  rebuildKgIndexMode.value = settings.verbalized ? "verbalized" : "raw";
+  rebuildKgModal.hidden = false;
+  updateRebuildKgControls();
+}
+
+function closeRebuildKgModal() {
+  rebuildKgModal.hidden = true;
+}
+
+function renderRebuildKgJob(job) {
+  const steps = (job.result && job.result.steps) || [];
+  rebuildKgStatus.textContent = job.status === "done" ? "Done" : job.message || "";
+  rebuildKgResults.replaceChildren();
+  for (const step of steps) {
+    const result = step.result || {};
+    let detail = "";
+    if (step.name === "rebuild-graph" || step.name === "build-index") {
+      detail = `${result.nodes || 0} nodes, ${result.walks || 0} walks`;
+    } else if (step.name === "verbalize") {
+      detail = `${result.total_unique || 0} walks`;
+    } else if (step.name === "export-docs") {
+      detail = JSON.stringify(result.counts || {});
+    }
+    const line = document.createElement("div");
+    line.textContent = `${step.name}: ${step.status}${detail ? ` — ${detail}` : ""} (${step.elapsed}s)`;
+    rebuildKgResults.appendChild(line);
+  }
+  rebuildKgRowStatus.textContent = "Done";
+}
+
+function setArtifactStatus(element, status) {
+  element.textContent = status || "-";
+  element.dataset.status = status || "";
+}
+
+function renderArtifactStatus(data) {
+  setArtifactStatus(artifactGraph, data.graph);
+  setArtifactStatus(artifactWalks, data.walks);
+  setArtifactStatus(artifactIndex, data.index);
+  artifactVerbalRow.hidden = data.verbal == null;
+  setArtifactStatus(artifactVerbal, data.verbal || "");
+  const states = [data.graph, data.walks, data.index, data.verbal].filter(Boolean);
+  const summary = states.includes("EMPTY")
+    ? "EMPTY"
+    : states.includes("INVALIDATED")
+      ? "INVALIDATED"
+      : "READY";
+  artifactStatusWord.textContent = summary;
+  artifactStatusChip.dataset.status = summary;
+}
+
+async function refreshArtifactStatus() {
+  const walkType = settings.walkType;
+  const indexMode = settings.verbalized ? "verbalized" : "raw";
+  try {
+    const response = await fetch(
+      `/api/artifacts-status?walk_type=${encodeURIComponent(walkType)}&index_mode=${encodeURIComponent(indexMode)}`
+    );
+    if (!response.ok) {
+      throw new Error("status failed");
+    }
+    renderArtifactStatus(await response.json());
+  } catch {
+    renderArtifactStatus({
+      graph: "EMPTY",
+      walks: "EMPTY",
+      index: "EMPTY",
+      verbal: indexMode === "raw" ? null : "EMPTY",
+    });
+  }
+}
+
+async function pollRebuildKgJob(jobId) {
+  for (;;) {
+    const response = await fetch(`/api/jobs/${jobId}`);
+    const job = await response.json();
+    if (!response.ok) {
+      throw new Error(job.error || "job status failed");
+    }
+    rebuildKgStatus.textContent = job.message || job.status;
+    rebuildKgRowStatus.textContent = job.message || job.status;
+    if (job.status !== "running") {
+      if (job.status === "error") {
+        throw new Error(job.error || "failed");
+      }
+      return job;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+async function startRebuildKg() {
+  if (selectedRebuildKgSteps().length === 0) {
     return;
   }
-  reindexBtn.disabled = true;
-  reindexStatus.textContent = "Reindexing...";
+  settings.walkType = rebuildKgWalkType.value;
+  settings.verbalized = rebuildKgIndexMode.value === "verbalized";
+  saveSettings();
+  applySettings();
+  const payload = {
+    export_docs: rebuildKgExport.checked,
+    rebuild_graph: rebuildKgGraph.checked,
+    verbalize: rebuildKgVerbalize.checked,
+    build_index: rebuildKgIndex.checked,
+    walk_type: rebuildKgWalkType.value,
+    index_mode: rebuildKgIndexMode.value,
+    provider: rebuildKgProvider.value,
+  };
+  rebuildKgStatus.textContent = "Starting...";
+  rebuildKgResults.replaceChildren();
+  setRebuildKgBusy(true);
   try {
-    const response = await fetch("/api/reindex", {
+    const response = await fetch("/api/rebuild-kg", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({
-        walk_type: settings.walkType,
-        index_mode: settings.verbalized ? "verbalized" : "raw",
-      }),
+      body: JSON.stringify(payload),
     });
     const data = await response.json();
     if (!response.ok) {
-      throw new Error(data.error || "reindex failed");
+      throw new Error(data.error || "rebuild failed to start");
     }
-    const combo = `${data.walk_type} / ${data.index_mode}`;
-    reindexStatus.textContent = data.empty
-      ? `Built (empty) ${combo} (${data.nodes} nodes / ${data.walks} walks)`
-      : `Done ${combo} (${data.nodes} nodes / ${data.walks} walks)`;
-    setTimeout(() => {
-      reindexStatus.textContent = "";
-    }, 5000);
+    const job = await pollRebuildKgJob(data.job_id);
+    renderRebuildKgJob(job);
   } catch (error) {
-    reindexStatus.textContent = error.message || "Failed";
+    rebuildKgStatus.textContent = error.message || "Failed";
+    rebuildKgRowStatus.textContent = error.message || "Failed";
   } finally {
-    reindexBtn.disabled = false;
+    setRebuildKgBusy(false);
+    refreshArtifactStatus();
+  }
+}
+
+async function resumeRebuildKgJob() {
+  try {
+    const response = await fetch("/api/jobs/current");
+    const data = await response.json();
+    const job = data.job;
+    if (!job || job.kind !== "rebuild-kg") {
+      return;
+    }
+    rebuildKgRowStatus.textContent = job.message || job.status;
+    if (job.status === "running") {
+      setRebuildKgBusy(true);
+      try {
+        const finished = await pollRebuildKgJob(job.job_id);
+        renderRebuildKgJob(finished);
+      } catch (error) {
+        rebuildKgStatus.textContent = error.message || "Failed";
+        rebuildKgRowStatus.textContent = error.message || "Failed";
+      } finally {
+        setRebuildKgBusy(false);
+      }
+    } else if (job.status === "error") {
+      rebuildKgRowStatus.textContent = job.error || "Failed";
+    } else {
+      rebuildKgRowStatus.textContent = "Done";
+    }
+    refreshArtifactStatus();
+  } catch {
   }
 }
 
@@ -570,17 +756,44 @@ topKWalksInput.addEventListener("input", updateSettingsFromUi);
 maxContextInput.addEventListener("input", updateSettingsFromUi);
 minScoreInput.addEventListener("input", updateSettingsFromUi);
 if (verbalizedToggle) {
-  verbalizedToggle.addEventListener("change", updateSettingsFromUi);
+  verbalizedToggle.addEventListener("change", () => {
+    updateSettingsFromUi();
+    refreshArtifactStatus();
+  });
 }
 if (walkTypeSelect) {
-  walkTypeSelect.addEventListener("change", updateSettingsFromUi);
+  walkTypeSelect.addEventListener("change", () => {
+    updateSettingsFromUi();
+    refreshArtifactStatus();
+  });
 }
 useCacheToggle.addEventListener("change", updateSettingsFromUi);
 temperatureInput.addEventListener("input", updateSettingsFromUi);
 seedInput.addEventListener("input", updateSettingsFromUi);
 maxOutputTokensInput.addEventListener("input", updateSettingsFromUi);
 clearCacheBtn.addEventListener("click", clearCache);
-reindexBtn.addEventListener("click", reindex);
+rebuildKgBtn.addEventListener("click", openRebuildKgModal);
+rebuildKgClose.addEventListener("click", closeRebuildKgModal);
+rebuildKgCancel.addEventListener("click", closeRebuildKgModal);
+rebuildKgStart.addEventListener("click", startRebuildKg);
+for (const input of [
+  rebuildKgExport,
+  rebuildKgGraph,
+  rebuildKgVerbalize,
+  rebuildKgIndex,
+]) {
+  input.addEventListener("change", updateRebuildKgControls);
+}
+rebuildKgModal.addEventListener("click", (event) => {
+  if (event.target === rebuildKgModal) {
+    closeRebuildKgModal();
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !rebuildKgModal.hidden) {
+    closeRebuildKgModal();
+  }
+});
 resetSettingsBtn.addEventListener("click", resetSettings);
 
 function switchView(view) {
@@ -630,6 +843,7 @@ async function checkHealth() {
     status.title = "Disconnected";
     statusText.textContent = "Offline";
   }
+  refreshArtifactStatus();
 }
 
 function getCyColor(variable, fallback) {
@@ -856,4 +1070,5 @@ themeToggle.addEventListener("change", () => {
 onHashChange();
 applySettings();
 checkHealth();
+resumeRebuildKgJob();
 setInterval(checkHealth, 5000);

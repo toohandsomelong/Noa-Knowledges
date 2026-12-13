@@ -8,8 +8,6 @@ from typing import Any
 
 @dataclass(frozen=True)
 class SourceSpan:
-    """Location of a unit inside the source text."""
-
     start_line: int
     end_line: int
     start_char: int = 0
@@ -18,8 +16,6 @@ class SourceSpan:
 
 @dataclass(frozen=True)
 class Reference:
-    """A structured cross-reference inside a unit."""
-
     kind: str
     target: str
     text: str
@@ -29,8 +25,6 @@ class Reference:
 
 @dataclass
 class DocumentUnit:
-    """A single hierarchical unit from the regulation."""
-
     id: str
     document_id: str
     level: str
@@ -53,8 +47,6 @@ class DocumentUnit:
 
 @dataclass
 class ParseResult:
-    """Result of parsing a regulation source."""
-
     document_id: str
     units: list[DocumentUnit]
     metadata: dict[str, Any] = field(default_factory=dict)

@@ -76,7 +76,6 @@ def normalize_answer(text: str) -> str:
 
 
 def exact_match(prediction: str, reference: str) -> bool:
-    """Return whether normalized prediction and reference strings match."""
     return normalize_answer(prediction) == normalize_answer(reference)
 
 
@@ -327,8 +326,6 @@ def judge_refusal(
 
 
 class TimedEmbedder(Embedder):
-    """Embedder wrapper that accumulates call latency."""
-
     def __init__(self, embedder: Embedder):
         self.embedder = embedder
         self.seconds = 0.0
@@ -348,8 +345,6 @@ class TimedEmbedder(Embedder):
 
 
 class TimedChat(ChatModel):
-    """Chat wrapper that accumulates latency and estimated token counts."""
-
     def __init__(self, chat: ChatModel):
         self.client = chat
         self.seconds = 0.0
@@ -400,8 +395,6 @@ class TimedChat(ChatModel):
 
 @dataclass
 class EvaluationTimer:
-    """Shared timed clients used by all systems in one evaluation run."""
-
     embedder: TimedEmbedder
     chat: TimedChat
 

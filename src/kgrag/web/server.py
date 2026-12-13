@@ -18,7 +18,12 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from kgrag.web.service import EmptyIndexError, QAService
+from kgrag.web.service import (
+    EmptyIndexError,
+    PipelineBusyError,
+    QAService,
+    RebuildKGOptions,
+)
 
 logger = logging.getLogger("kgrag.web")
 
@@ -48,6 +53,25 @@ class AskRequest(BaseModel):
 class ReindexRequest(BaseModel):
     index_mode: Literal["verbalized", "raw"] = "verbalized"
     walk_type: Literal["bfs", "random"] = "bfs"
+
+
+class PipelineRequest(BaseModel):
+    walk_type: Literal["bfs", "random"] = "bfs"
+
+
+class VerbalizeRequest(BaseModel):
+    walk_type: Literal["bfs", "random"] = "bfs"
+    provider: Literal["deepseek", "ollama"] = "deepseek"
+
+
+class RebuildKGRequest(BaseModel):
+    export_docs: bool = False
+    rebuild_graph: bool = True
+    verbalize: bool = False
+    build_index: bool = True
+    walk_type: Literal["bfs", "random"] = "bfs"
+    index_mode: Literal["verbalized", "raw"] = "verbalized"
+    provider: Literal["deepseek", "ollama"] = "deepseek"
 
 
 def _port_is_free(port: int) -> bool:
@@ -199,6 +223,8 @@ def create_app(service: QAService) -> FastAPI:
     def reindex(req: ReindexRequest) -> JSONResponse:
         try:
             result = service.reindex(walk_type=req.walk_type, index_mode=req.index_mode)
+        except PipelineBusyError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
         except FileNotFoundError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
         logger.info(
@@ -209,6 +235,71 @@ def create_app(service: QAService) -> FastAPI:
             result.get("walks"),
         )
         return JSONResponse({"ok": True, **result})
+
+    def _start_pipeline_job(service: QAService, kind: str, fn) -> JSONResponse:
+        try:
+            return JSONResponse(service.start_job(kind, fn), status_code=202)
+        except PipelineBusyError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+
+    @app.post("/api/rebuild-kg")
+    def rebuild_kg(req: RebuildKGRequest) -> JSONResponse:
+        if not any(
+            [req.export_docs, req.rebuild_graph, req.verbalize, req.build_index]
+        ):
+            return JSONResponse({"error": "select at least one step"}, status_code=422)
+        options = RebuildKGOptions(**req.model_dump())
+        return _start_pipeline_job(
+            service,
+            "rebuild-kg",
+            lambda report: service._rebuild_kg_task(report, options),
+        )
+
+    @app.post("/api/export-docs")
+    def export_docs() -> JSONResponse:
+        return _start_pipeline_job(
+            service, "export-docs", lambda report: service._export_docs_task(report)
+        )
+
+    @app.post("/api/rebuild-graph")
+    def rebuild_graph(req: PipelineRequest) -> JSONResponse:
+        return _start_pipeline_job(
+            service,
+            "rebuild-graph",
+            lambda report: service._rebuild_graph_task(report, req.walk_type),
+        )
+
+    @app.post("/api/verbalize")
+    def verbalize(req: VerbalizeRequest) -> JSONResponse:
+        return _start_pipeline_job(
+            service,
+            "verbalize",
+            lambda report: service._verbalize_task(report, req.walk_type, req.provider),
+        )
+
+    @app.get("/api/artifacts-status")
+    def artifacts_status(
+        walk_type: str = "bfs", index_mode: str = "verbalized"
+    ) -> JSONResponse:
+        if walk_type not in {"bfs", "random"} or index_mode not in {
+            "verbalized",
+            "raw",
+        }:
+            return JSONResponse(
+                {"error": "invalid walk_type or index_mode"}, status_code=422
+            )
+        return JSONResponse(service.artifacts_status(walk_type, index_mode))
+
+    @app.get("/api/jobs/current")
+    def current_job() -> JSONResponse:
+        return JSONResponse({"job": service.current_job()})
+
+    @app.get("/api/jobs/{job_id}")
+    def job_status(job_id: str) -> JSONResponse:
+        job = service.job_status(job_id)
+        if job is None:
+            return JSONResponse({"error": "job not found"}, status_code=404)
+        return JSONResponse(job)
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app

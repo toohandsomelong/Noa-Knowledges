@@ -199,7 +199,6 @@ def build_structural_graph(
     *,
     profile: ParserProfile | None = None,
 ) -> nx.MultiDiGraph:
-    """Build a structural graph from regulation units."""
     profile = profile or vietnamese_regulation_profile()
 
     ids = [u.id for u in units]
@@ -235,7 +234,6 @@ def build_structural_graph(
 
 
 def compute_stats(graph: nx.MultiDiGraph) -> dict[str, Any]:
-    """Compute statistics for the structural graph."""
     nodes_by_level = Counter(data["level"] for _, data in graph.nodes(data=True))
     relation_counts = Counter(data["relation"] for _, _, data in graph.edges(data=True))
     reference_kind_counts = Counter(
@@ -271,7 +269,6 @@ def save_graph(graph: nx.MultiDiGraph, path: str | Path) -> None:
 
 
 def save_stats(stats: dict[str, Any], path: str | Path) -> None:
-    """Persist graph statistics to JSON."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as handle:

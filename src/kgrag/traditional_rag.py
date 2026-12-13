@@ -144,7 +144,6 @@ def load_units(
 
 
 def save_chunks(chunks: list[Chunk], path: str | Path) -> None:
-    """Persist chunks as JSONL."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as handle:
@@ -154,7 +153,6 @@ def save_chunks(chunks: list[Chunk], path: str | Path) -> None:
 
 
 def load_chunks(path: str | Path) -> list[Chunk]:
-    """Load chunks from JSONL."""
     path = Path(path)
     chunks: list[Chunk] = []
     with path.open("r", encoding="utf-8") as handle:
@@ -168,8 +166,6 @@ def load_chunks(path: str | Path) -> list[Chunk]:
 
 @dataclass
 class ChunkIndex:
-    """In-memory representation of a built chunk index."""
-
     chunk_ids: list[str]
     texts: list[str]
     index: faiss.Index
@@ -225,7 +221,6 @@ def build_chunk_index(
 
 
 def load_chunk_index(index_dir: str | Path) -> ChunkIndex:
-    """Load a previously built chunk index."""
     index_dir = Path(index_dir)
 
     index = faiss.read_index(str(index_dir / "chunks.faiss"))
@@ -254,7 +249,6 @@ def retrieve_chunks(
     top_k: int = 5,
     max_context_tokens: int = 4096,
 ) -> dict[str, Any]:
-    """Retrieve top-k chunks and assemble their context."""
     if not index.chunk_ids:
         return {
             "query": query,

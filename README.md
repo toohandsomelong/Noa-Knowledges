@@ -17,6 +17,23 @@ python -m kgrag.walk_retrieve --question "Câu hỏi?"   # Ollama-based; uses ar
 python -m kgrag.web                                   # FastAPI app, needs artifacts/kg/index
 ```
 
+## Web pipeline buttons
+
+The Settings page has a **Pipeline** section:
+
+- **Export documents** — runs `python -m kgrag.export_docs` in a subprocess, streams
+  progress, and summarizes `data/processed/docs_manifest.jsonl`.
+- **Rebuild graph** — parses the source TXT, writes `structural_graph.graphml` and
+  `stats.json`, then regenerates walks for the selected walk type.
+- **Verbalize walks** — rewrites each walk as one Vietnamese sentence using DeepSeek
+  (default) or Ollama, writing `verbalizations.jsonl` and `verbalize_stats.json`.
+- **Reindex** — rebuilds walks and the FAISS index.
+
+Order: **Rebuild graph → Verbalize → Reindex**. Long tasks run in the background;
+the UI polls `/api/jobs/{id}` for status. Export runs in a subprocess so Docling
+failures do not take down the web server and its GPU memory is released on exit.
+The web app now starts even if the default index is missing.
+
 ## Optional variants
 
 ```bash

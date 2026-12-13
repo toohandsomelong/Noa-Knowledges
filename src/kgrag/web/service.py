@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import random
+import subprocess
+import sys
 import threading
 import time
+import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -14,17 +20,38 @@ import networkx as nx
 
 from kgrag.answer_cache import AnswerCache
 from kgrag.config import (
+    deepseek_api_key,
+    deepseek_base_url,
+    deepseek_chat_model,
+    load_env,
     ollama_chat_model,
     ollama_embed_model,
     ollama_embed_url,
     ollama_url,
 )
-from kgrag.providers import ChatModel, Embedder, OllamaChat, OllamaEmbedder
-from kgrag.retrieval import Index, build_index, index_is_empty, load_index
+from kgrag.ingest import load_source, parse_regulation
+from kgrag.kg import build_structural_graph, compute_stats, save_graph, save_stats
+from kgrag.providers import (
+    ChatModel,
+    DeepSeekChat,
+    Embedder,
+    OllamaChat,
+    OllamaEmbedder,
+)
+from kgrag.retrieval import (
+    Index,
+    build_index,
+    hash_verbalization_map,
+    hash_walks,
+    index_is_empty,
+    load_index,
+)
 from kgrag.verbalize import (
+    DEFAULT_BACKUP_DIR,
     DEFAULT_VERBALIZATIONS_PATH,
     VerbalizationCache,
     build_walk_verbalization_map,
+    verbalize_walks,
 )
 from kgrag.walk_retrieve import (
     DEFAULT_INDEX_DIR,
@@ -36,11 +63,53 @@ from kgrag.walk_retrieve import (
     answer_question,
     cache_key_for,
 )
-from kgrag.walks import Walk, generate_walks, load_walks, save_walks
+from kgrag.walks import Walk, _graph_hash, generate_walks, load_walks, save_walks
 
 from kgrag.web.ollama_control import ManagedModel, OllamaModelManager
 
 logger = logging.getLogger("kgrag.web")
+
+
+class PipelineBusyError(RuntimeError):
+    """Raised when a pipeline job or reindex is already running."""
+
+
+@dataclass
+class PipelineJob:
+    job_id: str
+    kind: str
+    status: str = "running"
+    message: str = ""
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    started_at: float = field(default_factory=time.time)
+    finished_at: float | None = None
+
+
+@dataclass(frozen=True)
+class RebuildKGOptions:
+    """Selected steps and settings for a combined rebuild."""
+
+    export_docs: bool = False
+    rebuild_graph: bool = True
+    verbalize: bool = False
+    build_index: bool = True
+    walk_type: str = "bfs"
+    index_mode: str = "verbalized"
+    provider: str = "deepseek"
+
+
+def _job_payload(job: PipelineJob) -> dict[str, Any]:
+    return {
+        "job_id": job.job_id,
+        "kind": job.kind,
+        "status": job.status,
+        "message": job.message,
+        "result": job.result,
+        "error": job.error,
+        "started_at": job.started_at,
+        "finished_at": job.finished_at,
+    }
 
 
 class EmptyIndexError(ValueError):
@@ -83,7 +152,16 @@ class QAService:
     raw_index_dir: str | Path = DEFAULT_RAW_INDEX_DIR
     random_index_dir: str | Path = DEFAULT_RANDOM_INDEX_DIR
     random_raw_index_dir: str | Path = DEFAULT_RANDOM_RAW_INDEX_DIR
+    docs_input: str | Path = "data/docs"
+    docs_output: str | Path = "data/processed/docs"
+    docs_manifest: str | Path = "data/processed/docs_manifest.jsonl"
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    job: PipelineJob | None = None
+    job_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    reindexing: bool = False
+    _artifact_cache: dict[str, tuple[Any, Any]] = field(
+        default_factory=dict, repr=False
+    )
 
     @property
     def index(self) -> Index | None:
@@ -148,14 +226,19 @@ class QAService:
         cache = AnswerCache.load(Path(cache_path)) if cache_path else None
 
         logger.info("loading index from %s", index_dir)
-        index = load_index(index_dir)
-        logger.info(
-            "index loaded nodes=%d walks=%d",
-            len(index.node_ids),
-            len(index.walk_ids),
-        )
+        indexes: dict[tuple[str, str], Index] = {}
+        try:
+            index = load_index(index_dir)
+        except (FileNotFoundError, RuntimeError) as exc:
+            logger.warning("default index could not be loaded: %s", exc)
+        else:
+            logger.info(
+                "index loaded nodes=%d walks=%d",
+                len(index.node_ids),
+                len(index.walk_ids),
+            )
+            indexes[("bfs", "verbalized")] = index
 
-        indexes: dict[tuple[str, str], Index] = {("bfs", "verbalized"): index}
         other_combos = {
             ("bfs", "raw"): raw_index_dir,
             ("random", "verbalized"): random_index_dir,
@@ -182,9 +265,7 @@ class QAService:
             )
 
         walk_lookups = {"bfs": _load_walk_lookup(walks_path)}
-        walk_lookups["random"] = _load_walk_lookup(
-            random_walks_path, missing_ok=True
-        )
+        walk_lookups["random"] = _load_walk_lookup(random_walks_path, missing_ok=True)
         graph = _load_graph(graph_path)
 
         return cls(
@@ -341,27 +422,41 @@ class QAService:
         if not graph_path.exists():
             raise FileNotFoundError(f"structural graph not found at {graph_path}")
 
-        with self.lock:
-            graph = _load_graph(graph_path)
-            if graph is None:
-                raise FileNotFoundError(f"structural graph not found at {graph_path}")
-            walks = generate_walks(graph, strategy=walk_type)
-            walks_path = self._walks_path_for(walk_type)
-            save_walks(walks, walks_path)
+        with self.job_lock:
+            if self.job is not None and self.job.status == "running":
+                raise PipelineBusyError("a pipeline job is running")
+            self.reindexing = True
+        try:
+            with self.lock:
+                graph = _load_graph(graph_path)
+                if graph is None:
+                    raise FileNotFoundError(
+                        f"structural graph not found at {graph_path}"
+                    )
+                walks = generate_walks(graph, strategy=walk_type)
+                save_walks(walks, self._walks_path_for(walk_type))
+                self.graph = graph
+                return self._build_index_from_walks_locked(walk_type, index_mode, walks)
+        finally:
+            with self.job_lock:
+                self.reindexing = False
 
-            if index_mode == "raw":
-                verbalization_map: dict[str, str] = {}
-            else:
-                verbalization_map = build_walk_verbalization_map(
-                    walks, VerbalizationCache.load(Path(self.verbalizations_path))
-                )
-            out_dir = self._index_dir_for(walk_type, index_mode)
-            index = build_index(walks, verbalization_map, self.embedder, out_dir)
-
-            self.graph = graph
-            self.walk_lookups[walk_type] = {walk.walk_id: walk for walk in walks}
-            self.indexes[(walk_type, index_mode)] = index
-
+    def _build_index_from_walks_locked(
+        self,
+        walk_type: str,
+        index_mode: str,
+        walks: list[Walk],
+    ) -> dict[str, Any]:
+        if index_mode == "raw":
+            verbalization_map: dict[str, str] = {}
+        else:
+            verbalization_map = build_walk_verbalization_map(
+                walks, VerbalizationCache.load(Path(self.verbalizations_path))
+            )
+        out_dir = self._index_dir_for(walk_type, index_mode)
+        index = build_index(walks, verbalization_map, self.embedder, out_dir)
+        self.walk_lookups[walk_type] = {walk.walk_id: walk for walk in walks}
+        self.indexes[(walk_type, index_mode)] = index
         return {
             "walk_type": walk_type,
             "index_mode": index_mode,
@@ -369,6 +464,401 @@ class QAService:
             "walks": len(index.walk_ids),
             "empty": index_is_empty(index),
         }
+
+    def _rebuild_kg_task(
+        self,
+        report: Callable[[str], None],
+        options: RebuildKGOptions,
+    ) -> dict[str, Any]:
+        steps: list[dict[str, Any]] = []
+
+        def run_step(name: str, fn: Callable[[], dict[str, Any]]) -> None:
+            started = time.time()
+            try:
+                result = fn()
+            except Exception as exc:
+                raise RuntimeError(f"{name} failed: {exc}") from exc
+            steps.append(
+                {
+                    "name": name,
+                    "status": "done",
+                    "result": result,
+                    "elapsed": round(time.time() - started, 2),
+                }
+            )
+
+        if options.export_docs:
+            report("Exporting documents...")
+            run_step("export-docs", lambda: self._export_docs_task(report))
+        if options.rebuild_graph:
+            report("Rebuilding graph and walks...")
+            run_step(
+                "rebuild-graph",
+                lambda: self._rebuild_graph_task(report, options.walk_type),
+            )
+        if options.verbalize:
+            report("Verbalizing walks...")
+            run_step(
+                "verbalize",
+                lambda: self._verbalize_task(
+                    report, options.walk_type, options.provider
+                ),
+            )
+        if options.build_index:
+            report("Building index...")
+
+            def build_index_step() -> dict[str, Any]:
+                walks = load_walks(self._walks_path_for(options.walk_type))
+                return self._build_index_from_walks_locked(
+                    options.walk_type, options.index_mode, walks
+                )
+
+            run_step("build-index", build_index_step)
+        return {"ok": True, "steps": steps}
+
+    def start_job(
+        self,
+        kind: str,
+        fn: Callable[[Callable[[str], None]], dict[str, Any]],
+    ) -> dict[str, Any]:
+        with self.job_lock:
+            if self.reindexing:
+                raise PipelineBusyError("reindex is running")
+            if self.job is not None and self.job.status == "running":
+                raise PipelineBusyError("a pipeline job is running")
+            job = PipelineJob(job_id=uuid.uuid4().hex, kind=kind, message="Starting...")
+            self.job = job
+        thread = threading.Thread(
+            target=self._run_job,
+            args=(job, fn),
+            daemon=True,
+        )
+        thread.start()
+        return {"job_id": job.job_id, "kind": kind, "status": "running"}
+
+    def _run_job(
+        self,
+        job: PipelineJob,
+        fn: Callable[[Callable[[str], None]], dict[str, Any]],
+    ) -> None:
+        def report(message: str) -> None:
+            with self.job_lock:
+                job.message = message
+
+        try:
+            with self.lock:
+                result = fn(report)
+            with self.job_lock:
+                job.result = result
+                job.status = "done"
+                job.message = "Done"
+        except Exception as exc:
+            logger.exception("pipeline job %s failed", job.kind)
+            with self.job_lock:
+                job.status = "error"
+                job.error = str(exc)
+                job.message = str(exc)
+        finally:
+            with self.job_lock:
+                job.finished_at = time.time()
+
+    def job_status(self, job_id: str) -> dict[str, Any] | None:
+        with self.job_lock:
+            if self.job is None or self.job.job_id != job_id:
+                return None
+            return _job_payload(self.job)
+
+    def current_job(self) -> dict[str, Any] | None:
+        with self.job_lock:
+            return _job_payload(self.job) if self.job is not None else None
+
+    def _file_stamp(self, path: Path) -> tuple[int, int] | None:
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            return None
+        return (stat.st_mtime_ns, stat.st_size)
+
+    def _cached_graph_hash(self, path: Path) -> str:
+        stamp = self._file_stamp(path)
+        if stamp is None:
+            return ""
+        key = f"graph:{path}"
+        cached = self._artifact_cache.get(key)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        graph = _load_graph(path)
+        value = _graph_hash(graph) if graph is not None else ""
+        self._artifact_cache[key] = (stamp, value)
+        return value
+
+    def _cached_walks(self, path: Path) -> list[Walk]:
+        stamp = self._file_stamp(path)
+        if stamp is None:
+            return []
+        key = f"walks:{path}"
+        cached = self._artifact_cache.get(key)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        walks = load_walks(path)
+        self._artifact_cache[key] = (stamp, walks)
+        return walks
+
+    def _cached_walks_hash(self, path: Path, walks: list[Walk]) -> str:
+        stamp = self._file_stamp(path)
+        key = f"walks-hash:{path}"
+        cached = self._artifact_cache.get(key)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        value = hash_walks(walks)
+        self._artifact_cache[key] = (stamp, value)
+        return value
+
+    def _cached_verbalization_map(
+        self, walks_path: Path, walks: list[Walk]
+    ) -> dict[str, str]:
+        ver_path = Path(self.verbalizations_path)
+        stamp = (self._file_stamp(walks_path), self._file_stamp(ver_path))
+        key = f"verbal:{walks_path}:{ver_path}"
+        cached = self._artifact_cache.get(key)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        cache = VerbalizationCache.load(ver_path)
+        mapping = build_walk_verbalization_map(walks, cache)
+        self._artifact_cache[key] = (stamp, mapping)
+        return mapping
+
+    def _cached_verbalization_hash(self, walks_path: Path, walks: list[Walk]) -> str:
+        ver_path = Path(self.verbalizations_path)
+        stamp = (self._file_stamp(walks_path), self._file_stamp(ver_path))
+        key = f"verbal-hash:{walks_path}:{ver_path}"
+        cached = self._artifact_cache.get(key)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        value = hash_verbalization_map(
+            self._cached_verbalization_map(walks_path, walks)
+        )
+        self._artifact_cache[key] = (stamp, value)
+        return value
+
+    def artifacts_status(
+        self, walk_type: str = "bfs", index_mode: str = "verbalized"
+    ) -> dict[str, Any]:
+        if walk_type not in {"bfs", "random"}:
+            raise ValueError(f"unknown walk type: {walk_type!r}")
+        if index_mode not in {"verbalized", "raw"}:
+            raise ValueError(f"unknown index mode: {index_mode!r}")
+
+        graph_path = Path(self.graph_path)
+        walks_path = self._walks_path_for(walk_type)
+        index = self.indexes.get((walk_type, index_mode))
+
+        graph_status = "READY" if graph_path.exists() else "EMPTY"
+        current_graph_hash = self._cached_graph_hash(graph_path)
+
+        walks: list[Walk] = []
+        current_walks_hash = ""
+        if walks_path.exists():
+            walks = self._cached_walks(walks_path)
+            if not walks:
+                walks_status = "EMPTY"
+            else:
+                current_walks_hash = self._cached_walks_hash(walks_path, walks)
+                if current_graph_hash and walks[0].graph_hash != current_graph_hash:
+                    walks_status = "INVALIDATED"
+                else:
+                    walks_status = "READY"
+        else:
+            walks_status = "EMPTY"
+
+        if index is None or index_is_empty(index):
+            index_status = "EMPTY"
+        else:
+            metadata = index.metadata
+            if (
+                metadata.get("hash_version") != 1
+                or not metadata.get("graph_hash")
+                or not metadata.get("walks_hash")
+            ):
+                index_status = "INVALIDATED"
+            elif (
+                metadata["graph_hash"] != current_graph_hash
+                or metadata["walks_hash"] != current_walks_hash
+            ):
+                index_status = "INVALIDATED"
+            elif index_mode == "verbalized":
+                if metadata.get(
+                    "verbalizations_hash"
+                ) != self._cached_verbalization_hash(walks_path, walks):
+                    index_status = "INVALIDATED"
+                else:
+                    index_status = "READY"
+            else:
+                index_status = "READY"
+
+        verbal_status: str | None = None
+        if index_mode != "raw":
+            mapping = self._cached_verbalization_map(walks_path, walks) if walks else {}
+            if not mapping:
+                verbal_status = "EMPTY"
+            elif len(mapping) < len(walks):
+                verbal_status = "INVALIDATED"
+            else:
+                verbal_status = "READY"
+
+        return {
+            "graph": graph_status,
+            "walks": walks_status,
+            "index": index_status,
+            "verbal": verbal_status,
+        }
+
+    def _export_docs_task(self, report: Callable[[str], None]) -> dict[str, Any]:
+        repo_root = Path(__file__).resolve().parents[3]
+        input_root = Path(self.docs_input).resolve()
+        output_root = Path(self.docs_output).resolve()
+        manifest_path = Path(self.docs_manifest).resolve()
+        command = [
+            sys.executable,
+            "-u",
+            "-m",
+            "kgrag.export_docs",
+            "--input",
+            str(input_root),
+            "--output",
+            str(output_root),
+            "--manifest",
+            str(manifest_path),
+        ]
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+        creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        report("Exporting documents...")
+        process = subprocess.Popen(
+            command,
+            cwd=repo_root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            creationflags=creationflags,
+        )
+        tail: list[str] = []
+        oom = False
+        assert process.stdout is not None
+        for line in process.stdout:
+            text = line.strip()
+            if not text:
+                continue
+            tail.append(text)
+            tail = tail[-20:]
+            lowered = text.lower()
+            if "out of memory" in lowered or "outofmemoryerror" in lowered:
+                oom = True
+            report(text)
+        exit_code = process.wait()
+
+        counts: Counter[str] = Counter()
+        if manifest_path.exists():
+            with manifest_path.open("r", encoding="utf-8") as handle:
+                for line in handle:
+                    if line.strip():
+                        entry = json.loads(line)
+                        counts[entry.get("status", "")] += 1
+
+        if exit_code not in (0, 1):
+            raise RuntimeError(
+                f"export process exited with code {exit_code}: {'; '.join(tail[-5:])}"
+            )
+
+        result: dict[str, Any] = {
+            "ok": exit_code == 0,
+            "exit_code": exit_code,
+            "counts": dict(counts),
+            "manifest": manifest_path.as_posix(),
+        }
+        if oom:
+            result["hint"] = (
+                "Docling ran out of GPU memory; retry with CPU or stop the web app."
+            )
+        return result
+
+    def _rebuild_graph_task(
+        self,
+        report: Callable[[str], None],
+        walk_type: str,
+    ) -> dict[str, Any]:
+        report("Loading source...")
+        text, path, source_format, source_hash = load_source()
+        report("Parsing regulation...")
+        result = parse_regulation(
+            text,
+            document_id="quyche-2026",
+            source_file=path.as_posix(),
+            source_format=source_format,
+            source_hash=source_hash,
+        )
+        report("Building graph...")
+        graph = build_structural_graph(result.units)
+        stats = compute_stats(graph)
+        graph_path = Path(self.graph_path)
+        save_graph(graph, graph_path)
+        save_stats(stats, graph_path.parent / "stats.json")
+        report("Generating walks...")
+        walks = generate_walks(graph, strategy=walk_type)
+        save_walks(walks, self._walks_path_for(walk_type))
+        self.graph = graph
+        self.walk_lookups[walk_type] = {walk.walk_id: walk for walk in walks}
+        return {
+            "nodes": stats["node_count"],
+            "edges": stats["edge_count"],
+            "walks": len(walks),
+            "source": path.as_posix(),
+            "warnings": len(result.metadata.get("warnings", [])),
+        }
+
+    def _verbalize_task(
+        self,
+        report: Callable[[str], None],
+        walk_type: str,
+        provider: str,
+    ) -> dict[str, Any]:
+        report("Loading walks...")
+        walks = load_walks(self._walks_path_for(walk_type))
+        if provider == "deepseek":
+            load_env()
+            api_key = deepseek_api_key()
+            if not api_key:
+                raise ValueError("DEEPSEEK_API_KEY is not set")
+            chat = DeepSeekChat(
+                model=deepseek_chat_model(),
+                api_key=api_key,
+                base_url=deepseek_base_url(),
+            )
+        elif provider == "ollama":
+            chat = self.chat
+        else:
+            raise ValueError(f"unknown provider: {provider!r}")
+
+        cache = VerbalizationCache.load(Path(self.verbalizations_path))
+        report(f"Verbalizing {len(walks)} walks...")
+        _records, stats = verbalize_walks(
+            walks,
+            chat,
+            cache=cache,
+            workers=1,
+            batch_size=8,
+            progress=False,
+        )
+        cache.save(backup_dir=DEFAULT_BACKUP_DIR)
+        stats_path = Path(self.verbalizations_path).parent / "verbalize_stats.json"
+        with stats_path.open("w", encoding="utf-8") as handle:
+            json.dump(stats, handle, ensure_ascii=False, indent=2)
+        return stats
 
     def stop(self) -> None:
         if self.manager is not None:
@@ -381,9 +871,7 @@ def _truncate(text: str, max_len: int) -> str:
     return text[: max_len - 3] + "..."
 
 
-def _load_walk_lookup(
-    path: str | Path, *, missing_ok: bool = False
-) -> dict[str, Walk]:
+def _load_walk_lookup(path: str | Path, *, missing_ok: bool = False) -> dict[str, Walk]:
     path = Path(path)
     if not path.exists():
         if missing_ok:
@@ -406,7 +894,11 @@ def _load_graph(path: str | Path) -> nx.MultiDiGraph | None:
     graph = nx.read_graphml(path)
     if not isinstance(graph, nx.MultiDiGraph):
         graph = nx.MultiDiGraph(graph)
-    logger.info("loaded structural graph nodes=%d edges=%d", graph.number_of_nodes(), graph.number_of_edges())
+    logger.info(
+        "loaded structural graph nodes=%d edges=%d",
+        graph.number_of_nodes(),
+        graph.number_of_edges(),
+    )
     return graph
 
 
@@ -436,7 +928,11 @@ def _trace_from_cached(
         walks.append(
             {
                 "walk_id": walk_id,
-                "start_node": path.start_node if path else walk_id.split(":")[1] if ":" in walk_id else walk_id,
+                "start_node": path.start_node
+                if path
+                else walk_id.split(":")[1]
+                if ":" in walk_id
+                else walk_id,
                 "score": walk_scores.get(walk_id, 0.0),
                 "text": walk_text_by_id.get(walk_id, ""),
                 "nodes": list(path.nodes) if path else [],
@@ -486,7 +982,9 @@ def _build_graph_payload(
 
     node_scores = {}
     if trace:
-        node_scores = {node["node_id"]: node["score"] for node in trace.get("nodes", [])}
+        node_scores = {
+            node["node_id"]: node["score"] for node in trace.get("nodes", [])
+        }
 
     nodes_out: list[dict[str, Any]] = []
     for node_id in sorted(included):
@@ -499,7 +997,9 @@ def _build_graph_payload(
                 "level": data.get("level", ""),
                 "text": data.get("text") or "",
                 "retrieved": node_id in centers,
-                "score": float(node_scores.get(node_id, 0.0)) if node_id in centers else 0.0,
+                "score": float(node_scores.get(node_id, 0.0))
+                if node_id in centers
+                else 0.0,
             }
         )
 

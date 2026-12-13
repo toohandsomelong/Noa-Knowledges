@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import defaultdict
 from dataclasses import dataclass
@@ -18,8 +19,6 @@ from kgrag.walks import Walk
 
 @dataclass
 class Index:
-    """In-memory representation of a built retrieval index."""
-
     node_ids: list[str]
     walk_ids: list[str]
     walk_start_nodes: list[str]
@@ -32,6 +31,27 @@ class Index:
     metadata: dict[str, Any]
 
 
+def hash_walks(walks: list[Walk]) -> str:
+    """Stable hash of the walks used to build an index."""
+    digest = hashlib.sha256()
+    for walk in sorted(walks, key=lambda item: item.walk_id):
+        payload = json.dumps(walk.to_dict(), ensure_ascii=False, sort_keys=True)
+        digest.update(payload.encode("utf-8"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def hash_verbalization_map(mapping: dict[str, str]) -> str:
+    """Stable hash of the walk_id -> verbalized text mapping."""
+    digest = hashlib.sha256()
+    for walk_id in sorted(mapping):
+        digest.update(walk_id.encode("utf-8"))
+        digest.update(b"\x00")
+        digest.update(mapping[walk_id].encode("utf-8"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
 def build_index(
     walks: list[Walk],
     verbalization_map: dict[str, str],
@@ -41,7 +61,6 @@ def build_index(
     max_node_desc_chars: int = 6000,
     embed_batch_size: int = 16,
 ) -> Index:
-    """Build a FAISS index of node and walk embeddings."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -85,6 +104,12 @@ def build_index(
         "node_count": len(node_ids),
         "walk_count": len(walk_ids),
         "max_node_desc_chars": max_node_desc_chars,
+        "hash_version": 1,
+        "graph_hash": walks[0].graph_hash if walks else "",
+        "walks_hash": hash_walks(walks),
+        "verbalizations_hash": (
+            hash_verbalization_map(verbalization_map) if verbalization_map else ""
+        ),
     }
 
     faiss.write_index(node_index, str(out_dir / "nodes.faiss"))
@@ -124,7 +149,6 @@ def build_index(
 
 
 def load_index(index_dir: str | Path) -> Index:
-    """Load a previously built FAISS index."""
     index_dir = Path(index_dir)
     required = [
         index_dir / "nodes.faiss",
@@ -191,7 +215,6 @@ def retrieve(
     max_context_tokens: int = 4096,
     min_node_score: float = 0.0,
 ) -> dict[str, Any]:
-    """Retrieve top nodes and their walks, assemble context."""
     query_vector = l2_normalize(np.asarray(embedder.embed([query]), dtype=np.float32))
 
     node_scores, node_positions = index.node_index.search(

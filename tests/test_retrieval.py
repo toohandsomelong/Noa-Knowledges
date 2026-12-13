@@ -6,7 +6,13 @@ import numpy as np
 import pytest
 
 from kgrag.providers import FakeEmbedder
-from kgrag.retrieval import build_index, load_index, retrieve
+from kgrag.retrieval import (
+    build_index,
+    hash_verbalization_map,
+    hash_walks,
+    load_index,
+    retrieve,
+)
 from kgrag.walks import Walk
 
 
@@ -64,6 +70,16 @@ def test_build_and_load_index(tmp_path):
     assert loaded.node_ids == index.node_ids
     assert loaded.walk_ids == index.walk_ids
     np.testing.assert_array_almost_equal(loaded.node_vectors, index.node_vectors)
+
+
+def test_index_metadata_records_hashes(tmp_path):
+    index, walks, verbalization_map = _make_index(tmp_path)
+    assert index.metadata["hash_version"] == 1
+    assert index.metadata["graph_hash"] == "gh"
+    assert index.metadata["walks_hash"] == hash_walks(walks)
+    assert index.metadata["verbalizations_hash"] == hash_verbalization_map(
+        verbalization_map
+    )
 
 
 def test_retrieve_top_nodes_and_per_node_walks(tmp_path):

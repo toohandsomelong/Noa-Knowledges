@@ -79,8 +79,22 @@
     <section id="chat-view" class="view active">
       <header class="module-header">
         <div class="header-main">
-          <div class="header-copy">
-            <h1 class="module-title">Chat</h1>
+          <div class="header-left">
+            <div class="artifact-status" id="artifact-status">
+              <button type="button" class="artifact-chip" id="artifact-status-chip" aria-haspopup="true">
+                <span class="artifact-dot" id="artifact-status-dot"></span>
+                <span id="artifact-status-word">...</span>
+              </button>
+              <div class="artifact-popover" id="artifact-popover">
+                <div class="artifact-row"><span>Graph</span><b id="artifact-graph">...</b></div>
+                <div class="artifact-row"><span>Walks</span><b id="artifact-walks">...</b></div>
+                <div class="artifact-row"><span>Index</span><b id="artifact-index">...</b></div>
+                <div class="artifact-row" id="artifact-verbal-row"><span>Verbal</span><b id="artifact-verbal">...</b></div>
+              </div>
+            </div>
+            <div class="header-copy">
+              <h1 class="module-title">Chat</h1>
+            </div>
           </div>
         </div>
       </header>
@@ -298,16 +312,16 @@
         </div>
         <div class="settings-section">
           <div class="section-head">
-            <h2 class="section-title">Retrieval index</h2>
+            <h2 class="section-title">Knowledge graph</h2>
             <span class="section-line"></span>
           </div>
           <div class="row-plate">
             <span class="row-copy">
-              <span class="row-label">Rebuild index</span>
-              <span class="row-desc"><span id="reindex-status" class="cache-status"></span></span>
+              <span class="row-label">Rebuild knowledge graph</span>
+              <span class="row-desc"><span id="rebuild-kg-row-status" class="cache-status"></span></span>
             </span>
             <span class="row-control">
-              <button type="button" id="reindex" class="btn btn-outline">Reindex</button>
+              <button type="button" id="rebuild-kg" class="btn btn-outline">Rebuild KG</button>
             </span>
           </div>
         </div>
@@ -346,6 +360,63 @@
       </div>
     </section>
   </main>
+</div>
+<div id="rebuild-kg-modal" class="modal-backdrop" hidden>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="rebuild-kg-title">
+    <div class="modal-header">
+      <h2 id="rebuild-kg-title" class="modal-title">Rebuild KG</h2>
+      <button type="button" id="rebuild-kg-close" class="modal-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-steps">
+        <label class="step-row">
+          <input type="checkbox" id="rebuild-kg-export">
+          <span>Export documents</span>
+        </label>
+        <label class="step-row">
+          <input type="checkbox" id="rebuild-kg-graph" checked>
+          <span>Rebuild graph + walks</span>
+        </label>
+        <label class="step-row">
+          <input type="checkbox" id="rebuild-kg-verbalize">
+          <span>Verbalize walks</span>
+        </label>
+        <label class="step-row">
+          <input type="checkbox" id="rebuild-kg-index" checked>
+          <span>Build index</span>
+        </label>
+      </div>
+      <div class="modal-options">
+        <label class="modal-field">
+          <span>Walk type</span>
+          <select id="rebuild-kg-walk-type" class="select">
+            <option value="bfs">BFS</option>
+            <option value="random">Random</option>
+          </select>
+        </label>
+        <label class="modal-field">
+          <span>Index mode</span>
+          <select id="rebuild-kg-index-mode" class="select">
+            <option value="verbalized">Verbalized</option>
+            <option value="raw">Raw</option>
+          </select>
+        </label>
+        <label class="modal-field">
+          <span>Provider</span>
+          <select id="rebuild-kg-provider" class="select">
+            <option value="deepseek">DeepSeek</option>
+            <option value="ollama">Ollama</option>
+          </select>
+        </label>
+      </div>
+      <div id="rebuild-kg-status" class="modal-status"></div>
+      <div id="rebuild-kg-results" class="modal-results"></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" id="rebuild-kg-cancel" class="btn btn-outline">Close</button>
+      <button type="button" id="rebuild-kg-start" class="btn btn-outline">Rebuild</button>
+    </div>
+  </div>
 </div>
 <script src="/static/vendor/cytoscape.min.js"></script>
 <script src="/static/app.js"></script>
