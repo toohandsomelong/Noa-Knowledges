@@ -135,6 +135,34 @@ def test_retrieval_metrics_mrr_and_full_support():
     assert retrieval_metrics(["a"], []) == {}
 
 
+def test_retrieval_metrics_counts_contained_units():
+    support = "regulation:dieu-4:khoan-1"
+    descendant = retrieval_metrics(
+        ["regulation:dieu-4:khoan-1:diem-e"], [support]
+    )
+    assert descendant["recall@1"] == 1.0
+    assert descendant["mrr"] == 1.0
+    ancestor = retrieval_metrics(["regulation:dieu-4"], [support])
+    assert ancestor["recall@1"] == 1.0
+    sibling = retrieval_metrics(
+        ["regulation:dieu-4:khoan-1:diem-e"],
+        ["regulation:dieu-4:khoan-1:diem-c"],
+    )
+    assert sibling["recall@1"] == 0.0
+    boundary = retrieval_metrics(["regulation:dieu-4:khoan-10"], [support])
+    assert boundary["recall@1"] == 0.0
+    ranked = retrieval_metrics(
+        ["other", "regulation:dieu-4:khoan-1:diem-e"], [support]
+    )
+    assert ranked["recall@1"] == 0.0
+    assert ranked["recall@3"] == 1.0
+    assert ranked["mrr"] == 0.5
+    partial = retrieval_metrics(["a:1:x"], ["a:1", "a:2"])
+    assert partial["recall@3"] == 1.0
+    assert partial["full_support_recall@3"] == 0.0
+    assert partial["full_support_recall"] == 0.0
+
+
 def test_ranked_units_from_system_results():
     walk_result = {
         "node_ids": ["a"],
@@ -293,6 +321,38 @@ def test_run_evaluation_persists_predictions_and_resumes(tmp_path):
     assert calls["count"] == 2
     lines = (tmp_path / "predictions.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2
+
+
+def test_run_evaluation_resume_rejudges_failed_judges(tmp_path):
+    timer = EvaluationTimer.from_clients(FakeEmbedder(dim=4), SequenceChat(["8 năm"]))
+    calls = {"count": 0}
+
+    def answerer(question: str) -> dict[str, Any]:
+        calls["count"] += 1
+        answer = timer.chat.chat([{"role": "user", "content": question}])
+        return _traditional_result(answer)
+
+    records = [_record("q1")]
+    first = run_evaluation(
+        records,
+        {"traditional": answerer},
+        timer,
+        tmp_path,
+        judge_chat=SequenceChat(["not json"]),
+    )
+    assert first[0]["judge"]["error"] == "invalid_judge_response"
+    resumed = run_evaluation(
+        records,
+        {"traditional": answerer},
+        timer,
+        tmp_path,
+        judge_chat=SequenceChat(['{"score": 1, "reason": "đúng"}']),
+        resume=True,
+    )
+    assert resumed[0]["judge"]["score"] == 1
+    assert calls["count"] == 2
+    lines = (tmp_path / "predictions.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
 
 
 def test_validate_probe_records():

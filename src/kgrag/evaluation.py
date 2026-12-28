@@ -159,6 +159,14 @@ def automatic_metrics(record: dict[str, Any], prediction: str) -> dict[str, floa
     return metrics
 
 
+def _units_overlap(retrieved: str, support: str) -> bool:
+    return (
+        retrieved == support
+        or retrieved.startswith(support + ":")
+        or support.startswith(retrieved + ":")
+    )
+
+
 def retrieval_metrics(
     ranked_unit_ids: Sequence[str],
     supporting_unit_ids: Sequence[str],
@@ -170,21 +178,36 @@ def retrieval_metrics(
     supporting = list(dict.fromkeys(supporting_unit_ids))
     if not supporting:
         return {}
-    ranked_set = set(ranked)
     metrics: dict[str, float] = {}
     for k in ks:
-        top_k = set(ranked[:k])
-        metrics[f"recall@{k}"] = float(any(unit in top_k for unit in supporting))
+        top_k = ranked[:k]
+        metrics[f"recall@{k}"] = float(
+            any(
+                _units_overlap(unit, support)
+                for unit in top_k
+                for support in supporting
+            )
+        )
         metrics[f"full_support_recall@{k}"] = float(
-            all(unit in top_k for unit in supporting)
+            all(
+                any(_units_overlap(unit, support) for unit in top_k)
+                for support in supporting
+            )
         )
     first_rank = next(
-        (rank for rank, unit in enumerate(ranked, start=1) if unit in set(supporting)),
+        (
+            rank
+            for rank, unit in enumerate(ranked, start=1)
+            if any(_units_overlap(unit, support) for support in supporting)
+        ),
         None,
     )
     metrics["mrr"] = 1.0 / first_rank if first_rank is not None else 0.0
     metrics["full_support_recall"] = float(
-        all(unit in ranked_set for unit in supporting)
+        all(
+            any(_units_overlap(unit, support) for unit in ranked)
+            for support in supporting
+        )
     )
     return metrics
 
@@ -241,7 +264,7 @@ def _judge_json(
                 {"role": "user", "content": prompt},
             ],
             temperature=0.0,
-            num_predict=256,
+            num_predict=1024,
             seed=seed,
         )
         parsed = _extract_json_object(raw)
@@ -880,16 +903,36 @@ def run_evaluation(
                 if key not in existing:
                     order.append(key)
                 existing[key] = prediction
+    stale_keys: list[tuple[str, str]] = []
+    if judge_chat is not None:
+        stale_keys = [
+            key
+            for key, prediction in existing.items()
+            if (prediction.get("judge") or {}).get("error")
+            or (prediction.get("refusal") or {}).get("error")
+        ]
+        for key in stale_keys:
+            del existing[key]
     index_memory = index_memory or {}
-    with predictions_path.open("a" if resume else "w", encoding="utf-8") as handle:
+    with predictions_path.open(
+        "w" if stale_keys or not resume else "a", encoding="utf-8"
+    ) as handle:
+        if stale_keys:
+            for key in order:
+                if key in existing:
+                    handle.write(json.dumps(existing[key], ensure_ascii=False) + "\n")
+            handle.flush()
         for system, answerer in answerers.items():
             if warmup:
                 answerer(_WARMUP_QUESTION)
                 timer.reset()
-            for record in selected_records:
+            total_records = len(selected_records)
+            for position, record in enumerate(selected_records, start=1):
                 key = (system, str(record.get("id")))
                 if key in existing:
                     continue
+                label = f"[{system}] {position}/{total_records} {key[1]}"
+                print(f"{label} ...", file=sys.stderr, flush=True)
                 timer.reset()
                 start = time.perf_counter()
                 result = answerer(str(record["question"]))
@@ -905,7 +948,20 @@ def run_evaluation(
                 )
                 handle.write(json.dumps(prediction, ensure_ascii=False) + "\n")
                 handle.flush()
-                if key not in existing:
+                usage = prediction["timings"].get("provider_usage") or {}
+                eval_count = usage.get("eval_count")
+                eval_duration = usage.get("eval_duration")
+                rate = (
+                    f", {eval_count / (eval_duration / 1e9):.1f} tok/s"
+                    if eval_count and eval_duration
+                    else ""
+                )
+                print(
+                    f"{label} done ({total_seconds:.1f}s{rate})",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                if key not in order:
                     order.append(key)
                 existing[key] = prediction
     predictions = [existing[key] for key in order]

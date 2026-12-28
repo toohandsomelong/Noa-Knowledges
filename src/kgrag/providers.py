@@ -151,6 +151,7 @@ class OllamaChat(ChatModel):
         self.base_url = base_url
         self.timeout = timeout
         self.max_retries = max_retries
+        self.usage_log: list[dict[str, Any]] = []
 
     def chat(
         self,
@@ -185,7 +186,18 @@ class OllamaChat(ChatModel):
                 timeout=self.timeout,
             )
             response.raise_for_status()
-            return response.json()["message"]["content"]
+            data = response.json()
+            self.usage_log.append(
+                {
+                    "eval_count": data.get("eval_count"),
+                    "eval_duration": data.get("eval_duration"),
+                    "prompt_eval_count": data.get("prompt_eval_count"),
+                    "prompt_eval_duration": data.get("prompt_eval_duration"),
+                    "total_duration": data.get("total_duration"),
+                    "load_duration": data.get("load_duration"),
+                }
+            )
+            return data["message"]["content"]
 
         try:
             return _with_retry(
