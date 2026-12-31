@@ -854,7 +854,7 @@ function getCyColor(variable, fallback) {
 function getCyStyle() {
   const accent = getCyColor("--accent", "#55c7f2");
   const text = getCyColor("--text", "#111827");
-  const muted = getCyColor("--text-muted", "#7a8896");
+  const muted = getCyColor("--text-muted", "#5d6b7a");
   const surface = getCyColor("--surface", "#ffffff");
   const border = getCyColor("--border", "#c9daea");
   return [

@@ -3,6 +3,8 @@
 !README.md
 data/docs/*
 temp/*
+*.doc
+.understand-anything/*
 
 # Python
 __pycache__/

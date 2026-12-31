@@ -31,7 +31,7 @@
   --rail: #eaf3fb;
   --text: #111827;
   --text-soft: #5d6b7a;
-  --text-muted: #7a8896;
+  --text-muted: #5d6b7a;
   --caption: #5d6b7a;
   --border: #c9daea;
   --ring: #c9daea;
@@ -41,12 +41,12 @@
   --accent-soft: #aeebff;
   --accent-contrast: #07131f;
   --secondary: #9b7cff;
-  --danger: #d84a4a;
+  --danger: #c53030;
   --shadow: 0 12px 30px rgba(29, 95, 158, 0.18);
   --glow: rgba(85, 199, 242, 0.35);
   --grid: rgba(29, 95, 158, 0.06);
-  --user-bg: linear-gradient(135deg, #55c7f2, #1d5f9e);
-  --user-text: #ffffff;
+  --user-bg: var(--accent);
+  --user-text: var(--accent-contrast);
   --bot-bg: #ffffff;
   --bot-text: #111827;
   --abstain-bg: #f1f5fa;
@@ -67,7 +67,7 @@ body.dark {
   --rail: #1e1e1e;
   --text: #f4f4f4;
   --text-soft: #a9a9a9;
-  --text-muted: #777777;
+  --text-muted: #8f8f8f;
   --caption: #9a9a9a;
   --border: #333333;
   --ring: #3a3a3a;
@@ -81,8 +81,8 @@ body.dark {
   --shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
   --glow: rgba(255, 250, 0, 0.18);
   --grid: rgba(255, 255, 255, 0.03);
-  --user-bg: linear-gradient(135deg, #fffa00, #fad41f);
-  --user-text: #111111;
+  --user-bg: var(--accent);
+  --user-text: var(--accent-contrast);
   --bot-bg: #1a1a1a;
   --bot-text: #f4f4f4;
   --abstain-bg: #171717;
